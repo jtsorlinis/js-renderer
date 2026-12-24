@@ -1,5 +1,5 @@
 import { BaseShader } from "./BaseShader";
-import { Vector3, Matrix4, Vector2, Vector4 } from "../maths";
+import { Vector3, Matrix4, Vector2, Vector4, intPow } from "../maths";
 import { Material } from "../materials/Material";
 import { Mesh } from "../utils/mesh";
 import type { TextureFiltering } from "../renderSettings";
@@ -36,7 +36,7 @@ export class GouraudShader extends BaseShader<Uniforms> {
       const worldPos = this.uniforms.modelMat.transformPoint(model.vertices[i]);
       const worldViewDir = this.uniforms.worldCamPos.subtract(worldPos).normalize();
       const halfwayDir = worldViewDir.add(this.uniforms.worldLightDir).normalize();
-      spec = Math.pow(Math.max(worldNormal.dot(halfwayDir), 0), shininess);
+      spec = intPow(Math.max(worldNormal.dot(halfwayDir), 0), shininess);
       spec *= specularStrength;
     }
 

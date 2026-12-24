@@ -1,4 +1,4 @@
-import { Vector3, Matrix4, Vector2 } from "../maths";
+import { Vector3, Matrix4, Vector2, intPow } from "../maths";
 import { Material } from "../materials/Material";
 import type { Mesh } from "../utils/mesh";
 import { BaseShader } from "./BaseShader";
@@ -54,7 +54,7 @@ export class TexturedShader extends BaseShader<Uniforms> {
     // Basic Blinn-Phong lighting in world space.
     const worldViewDir = this.uniforms.worldCamPos.subtract(worldPos).normalize();
     const halfwayDir = worldViewDir.add(this.uniforms.worldLightDir).normalize();
-    let spec = Math.pow(Math.max(worldNormal.dot(halfwayDir), 0), shininess);
+    let spec = intPow(Math.max(worldNormal.dot(halfwayDir), 0), shininess);
     spec *= specularStrength;
     const diffuse = Math.max(worldNormal.dot(this.uniforms.worldLightDir), 0);
     const finalColor = baseColor.scaleInPlace(diffuse + ambient).addScalarInPlace(spec);

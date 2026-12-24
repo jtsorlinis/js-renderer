@@ -1,4 +1,4 @@
-import { Vector3, Matrix4 } from "../maths";
+import { Vector3, Matrix4, intPow } from "../maths";
 import type { Mesh } from "../utils/mesh";
 import { BaseShader } from "./BaseShader";
 
@@ -44,7 +44,7 @@ export class SmoothShader extends BaseShader<Uniforms> {
     // Blinn-Phong lighting on a flat white material.
     const worldViewDir = this.uniforms.worldCamPos.subtract(worldPos).normalize();
     const halfwayDir = worldViewDir.add(this.uniforms.worldLightDir).normalize();
-    let spec = Math.pow(Math.max(worldNormal.dot(halfwayDir), 0), shininess);
+    let spec = intPow(Math.max(worldNormal.dot(halfwayDir), 0), shininess);
     spec *= specularStrength;
     const diffuse = Math.max(worldNormal.dot(this.uniforms.worldLightDir), 0);
     const finalColor = baseColor.scale(diffuse + ambient).addScalarInPlace(spec);

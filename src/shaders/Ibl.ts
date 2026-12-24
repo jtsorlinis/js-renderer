@@ -1,4 +1,4 @@
-import { Vector3, Matrix4, Vector4, Vector2, saturate, clamp } from "../maths";
+import { Vector3, Matrix4, Vector4, Vector2, saturate } from "../maths";
 import { DepthTexture } from "../drawing";
 import { type Material } from "../materials/Material";
 import type { Mesh } from "../utils/mesh";
@@ -9,8 +9,7 @@ import {
   INV_21,
   INV_PI,
   type IblData,
-  INV_TAU,
-  sampleEnvironmentMap,
+  sampleCubeMap,
 } from "./shaderHelpers";
 
 export interface Uniforms {
@@ -157,14 +156,12 @@ export class IblShader extends BaseShader<Uniforms> {
     const ambientDiffuseFactor = 1 - metallic;
     const diffuseDirX = normal.x * envYaw.cos - normal.z * envYaw.sin;
     const diffuseDirZ = normal.x * envYaw.sin + normal.z * envYaw.cos;
-    const diffuseU = Math.atan2(diffuseDirX, diffuseDirZ) * INV_TAU + 0.5;
-    const diffuseV = Math.acos(clamp(normal.y, -1, 1)) * INV_PI;
-    const diffuseEnv = sampleEnvironmentMap(
+    const diffuseEnv = sampleCubeMap(
       ibl.diffuseIrradianceMap,
-      ibl.diffuseIrradianceMapWidth,
-      ibl.diffuseIrradianceMapHeight,
-      diffuseU,
-      diffuseV,
+      ibl.diffuseIrradianceMapSize,
+      diffuseDirX,
+      normal.y,
+      diffuseDirZ,
     );
 
     const reflectionScale = 2 * rawNDotV;
@@ -173,20 +170,17 @@ export class IblShader extends BaseShader<Uniforms> {
     const reflectionZ = normal.z * reflectionScale - worldViewDir.z;
     const rotatedReflectionX = reflectionX * envYaw.cos - reflectionZ * envYaw.sin;
     const rotatedReflectionZ = reflectionX * envYaw.sin + reflectionZ * envYaw.cos;
-    const reflectionU = Math.atan2(rotatedReflectionX, rotatedReflectionZ) * INV_TAU + 0.5;
-    const reflectionV = Math.acos(clamp(reflectionY, -1, 1)) * INV_PI;
     const specularRoughnessIndex = Math.min(
       ibl.specularPrefilterRoughnessMaxIndex,
       Math.round(roughness * ibl.specularPrefilterRoughnessMaxIndex),
     );
-    const specularEnv = sampleEnvironmentMap(
+    const specularEnv = sampleCubeMap(
       ibl.specularPrefilterMap,
-      ibl.specularPrefilterMapWidth,
-      ibl.specularPrefilterMapHeight,
-      reflectionU,
-      reflectionV,
+      ibl.specularPrefilterMapSize,
+      rotatedReflectionX,
+      reflectionY,
+      rotatedReflectionZ,
       specularRoughnessIndex,
-      ibl.specularPrefilterLayerStride,
     );
 
     const brdfViewCoord = nDotV * ibl.specularBrdfLutMaxIndex;

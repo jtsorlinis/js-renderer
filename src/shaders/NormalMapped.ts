@@ -1,4 +1,4 @@
-import { Vector3, Matrix4, Vector4, Vector2 } from "../maths";
+import { Vector3, Matrix4, Vector4, Vector2, intPow } from "../maths";
 import { DepthTexture } from "../drawing";
 import { Material } from "../materials/Material";
 import type { Mesh } from "../utils/mesh";
@@ -99,7 +99,7 @@ export class NormalMappedShader extends BaseShader<Uniforms> {
     const worldLightDir = this.uniforms.worldLightDir;
     const viewDir = this.uniforms.worldCamPos.subtract(worldPos).normalize();
     const halfwayDir = viewDir.add(worldLightDir).normalize();
-    let spec = Math.pow(Math.max(normal.dot(halfwayDir), 0), shininess);
+    let spec = intPow(Math.max(normal.dot(halfwayDir), 0), shininess);
     spec *= specularStrength;
     const diffuse = Math.max(normal.dot(worldLightDir), 0);
     const finalColor = color

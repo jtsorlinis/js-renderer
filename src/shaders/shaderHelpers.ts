@@ -8,57 +8,66 @@ export const INV_21 = 1 / 21;
 
 export interface IblData {
   diffuseIrradianceMap: Float32Array;
-  diffuseIrradianceMapWidth: number;
-  diffuseIrradianceMapHeight: number;
+  diffuseIrradianceMapSize: number;
   specularPrefilterMap: Float32Array;
-  specularPrefilterMapWidth: number;
-  specularPrefilterMapHeight: number;
-  specularPrefilterLayerStride: number;
+  specularPrefilterMapSize: number;
   specularPrefilterRoughnessMaxIndex: number;
   specularBrdfLut: Float32Array;
   specularBrdfLutSize: number;
   specularBrdfLutMaxIndex: number;
 }
 
-export const TAU = Math.PI * 2;
-export const INV_TAU = 1 / TAU;
-const diffuseIrradianceMapWidth = 32;
-const diffuseIrradianceMapHeight = 16;
+const TAU = Math.PI * 2;
+const diffuseIrradianceMapSize = 10;
 const diffuseIrradianceThetaSamples = 16;
 const diffuseIrradiancePhiSamples = 32;
-const specularPrefilterMapWidth = 64;
-const specularPrefilterMapHeight = 32;
+const specularPrefilterMapSize = 20;
 const specularPrefilterRoughnessLutSize = 32;
 const specularPrefilterSampleCount = 64;
 const specularBrdfLutSize = 128;
 const specularBrdfSampleCount = 96;
 const SUN_LUMINANCE_THRESHOLD = 0.98;
 
-export const sampleEnvironmentMap = (
+// Cube maps store the environment on the six faces of a cube: +X, -X, +Y, -Y, +Z, -Z. Unlike
+// latitude and longitude, finding a direction on one takes no trigonometry. The longest axis picks
+// the face, and dividing the other two by it gives the position on that face, from -1 to 1.
+export const sampleCubeMap = (
   data: Float32Array,
-  width: number,
-  height: number,
-  u: number,
-  v: number,
-  layerIndex = 0,
-  layerStride = width * height * 3,
+  size: number,
+  x: number,
+  y: number,
+  z: number,
+  layer = 0,
 ) => {
-  const layerOffset = layerIndex * layerStride;
-  const xCoord = (u - Math.floor(u)) * width - 0.5;
-  const yCoord = clamp(v * height - 0.5, 0, height - 1);
+  const absX = Math.abs(x);
+  const absY = Math.abs(y);
+  const longest = Math.max(absX, absY, Math.abs(z));
+  let face = z > 0 ? 4 : 5;
+  let u = x;
+  let v = y;
+  if (longest === absX) {
+    face = x > 0 ? 0 : 1;
+    u = z;
+  } else if (longest === absY) {
+    face = y > 0 ? 2 : 3;
+    v = z;
+  }
+
+  // The outer texels sit right on the cube's edges, so neighbouring faces meet without a seam
+  const xCoord = (u / longest + 1) * 0.5 * (size - 1);
+  const yCoord = (v / longest + 1) * 0.5 * (size - 1);
   const x0 = Math.floor(xCoord);
   const y0 = Math.floor(yCoord);
+  const x1 = Math.min(x0 + 1, size - 1);
+  const y1 = Math.min(y0 + 1, size - 1);
   const xBlend = xCoord - x0;
   const yBlend = yCoord - y0;
-  const xIndex0 = x0 < 0 ? width - 1 : x0;
-  const xIndex1 = xIndex0 === width - 1 ? 0 : xIndex0 + 1;
-  const yIndex0 = Math.max(0, Math.min(height - 1, y0));
-  const yIndex1 = Math.min(yIndex0 + 1, height - 1);
-  const rowStride = width * 3;
-  const base00 = layerOffset + yIndex0 * rowStride + xIndex0 * 3;
-  const base10 = layerOffset + yIndex0 * rowStride + xIndex1 * 3;
-  const base01 = layerOffset + yIndex1 * rowStride + xIndex0 * 3;
-  const base11 = layerOffset + yIndex1 * rowStride + xIndex1 * 3;
+
+  const faceStart = (layer * 6 + face) * size * size;
+  const base00 = (faceStart + y0 * size + x0) * 3;
+  const base10 = (faceStart + y0 * size + x1) * 3;
+  const base01 = (faceStart + y1 * size + x0) * 3;
+  const base11 = (faceStart + y1 * size + x1) * 3;
   const r0 = data[base00] + (data[base10] - data[base00]) * xBlend;
   const r1 = data[base01] + (data[base11] - data[base01]) * xBlend;
   const g0 = data[base00 + 1] + (data[base10 + 1] - data[base00 + 1]) * xBlend;
@@ -66,6 +75,17 @@ export const sampleEnvironmentMap = (
   const b0 = data[base00 + 2] + (data[base10 + 2] - data[base00 + 2]) * xBlend;
   const b1 = data[base01 + 2] + (data[base11 + 2] - data[base01 + 2]) * xBlend;
   return new Vector3(r0 + (r1 - r0) * yBlend, g0 + (g1 - g0) * yBlend, b0 + (b1 - b0) * yBlend);
+};
+
+// The direction through a texel, counting through each face in turn
+const cubeMapTexelDirection = (texel: number, size: number) => {
+  const face = Math.floor(texel / (size * size));
+  const u = ((texel % size) / (size - 1)) * 2 - 1;
+  const v = ((Math.floor(texel / size) % size) / (size - 1)) * 2 - 1;
+  const side = face % 2 === 0 ? 1 : -1;
+  if (face < 2) return new Vector3(side, v, u).normalize();
+  if (face < 4) return new Vector3(u, side, v).normalize();
+  return new Vector3(u, v, side).normalize();
 };
 
 // Draws the blurred, tonemapped environment behind the model into targetBuffer
@@ -87,48 +107,20 @@ export const rebuildEnvironmentBackdrop = (
     for (let x = 0; x < targetBuffer.width; x++) {
       const ndcX = ((x + 0.5) / targetBuffer.width) * 2 - 1;
       const viewX = ndcX * aspectRatio * tanHalfFov;
-      const invViewLength = 1 / Math.hypot(viewX, viewY, 1);
-      const dirX = viewX * invViewLength;
-      const dirY = viewY * invViewLength;
-      const dirZ = invViewLength;
-      const rotatedX = dirX * envYaw.cos - dirZ * envYaw.sin;
-      const rotatedZ = dirX * envYaw.sin + dirZ * envYaw.cos;
-      const u = (Math.atan2(rotatedX, rotatedZ) / TAU + 1.5) % 1;
-      const v = Math.acos(clamp(dirY, -1, 1)) / Math.PI;
-
-      const backgroundEnvSample = sampleEnvironmentMap(
+      // The view ray is (viewX, viewY, 1), turned to match the environment
+      const rotatedX = viewX * envYaw.cos - envYaw.sin;
+      const rotatedZ = viewX * envYaw.sin + envYaw.cos;
+      const backgroundEnvSample = sampleCubeMap(
         iblData.specularPrefilterMap,
-        iblData.specularPrefilterMapWidth,
-        iblData.specularPrefilterMapHeight,
-        u,
-        v,
+        iblData.specularPrefilterMapSize,
+        rotatedX,
+        viewY,
+        rotatedZ,
         roughnessLayer,
-        iblData.specularPrefilterLayerStride,
       );
       targetBuffer.setPixelTonemapped(x, y, backgroundEnvSample);
     }
   }
-};
-
-const directionToLatLongUv = (x: number, y: number, z: number) => {
-  const u = Math.atan2(x, z) * INV_TAU + 0.5;
-
-  return {
-    u: u - Math.floor(u),
-    v: Math.acos(clamp(y, -1, 1)) * INV_PI,
-  };
-};
-
-const latLongUvToDirection = (u: number, v: number) => {
-  const phi = (u - 0.5) * TAU;
-  const theta = v * Math.PI;
-  const sinTheta = Math.sin(theta);
-
-  return {
-    x: Math.sin(phi) * sinTheta,
-    y: Math.cos(theta),
-    z: Math.cos(phi) * sinTheta,
-  };
 };
 
 const buildBasis = (nx: number, ny: number, nz: number) => {
@@ -153,9 +145,15 @@ const buildBasis = (nx: number, ny: number, nz: number) => {
   };
 };
 
+// Reads the HDR environment, which is stored by latitude and longitude
 const sampleEnvironment = (texture: Texture, x: number, y: number, z: number) => {
-  const uv = directionToLatLongUv(x, y, z);
-  return sampleEnvironmentMap(texture.data, texture.width, texture.height, uv.u, uv.v);
+  const { data, width, height } = texture;
+  const u = Math.atan2(x, z) / TAU + 0.5;
+  const v = Math.acos(clamp(y, -1, 1)) * INV_PI;
+  const column = Math.min(Math.floor(u * width), width - 1);
+  const row = Math.min(Math.floor(v * height), height - 1);
+  const base = (row * width + column) * 3;
+  return new Vector3(data[base], data[base + 1], data[base + 2]);
 };
 
 const wrapAngle = (angle: number) => {
@@ -269,53 +267,45 @@ const buildGgxSamples = (alphaSq: number, sampleCount: number) => {
 
 const buildDiffuseIrradianceLut = (
   texture: Texture,
-  width: number,
-  height: number,
+  size: number,
   thetaSamples: number,
   phiSamples: number,
 ) => {
-  const map = new Float32Array(width * height * 3);
+  const texels = 6 * size * size;
+  const map = new Float32Array(texels * 3);
   const thetaStep = (Math.PI * 0.5) / thetaSamples;
   const phiStep = TAU / phiSamples;
 
-  for (let y = 0; y < height; y++) {
-    const v = (y + 0.5) / height;
-    for (let x = 0; x < width; x++) {
-      const u = (x + 0.5) / width;
-      const normal = latLongUvToDirection(u, v);
-      const basis = buildBasis(normal.x, normal.y, normal.z);
+  for (let texel = 0; texel < texels; texel++) {
+    const normal = cubeMapTexelDirection(texel, size);
+    const basis = buildBasis(normal.x, normal.y, normal.z);
 
-      let irradianceR = 0;
-      let irradianceG = 0;
-      let irradianceB = 0;
-      for (let thetaIndex = 0; thetaIndex < thetaSamples; thetaIndex++) {
-        const theta = (thetaIndex + 0.5) * thetaStep;
-        const sinTheta = Math.sin(theta);
-        const cosTheta = Math.cos(theta);
-        const sampleWeight = cosTheta * sinTheta * thetaStep * phiStep * INV_PI;
+    let irradianceR = 0;
+    let irradianceG = 0;
+    let irradianceB = 0;
+    for (let thetaIndex = 0; thetaIndex < thetaSamples; thetaIndex++) {
+      const theta = (thetaIndex + 0.5) * thetaStep;
+      const sinTheta = Math.sin(theta);
+      const cosTheta = Math.cos(theta);
+      const sampleWeight = cosTheta * sinTheta * thetaStep * phiStep * INV_PI;
 
-        for (let phiIndex = 0; phiIndex < phiSamples; phiIndex++) {
-          const samplePhi = (phiIndex + 0.5) * phiStep;
-          const sinThetaCosPhi = sinTheta * Math.cos(samplePhi);
-          const sinThetaSinPhi = sinTheta * Math.sin(samplePhi);
-          const sampleX =
-            basis.tx * sinThetaCosPhi + basis.bx * sinThetaSinPhi + normal.x * cosTheta;
-          const sampleY =
-            basis.ty * sinThetaCosPhi + basis.by * sinThetaSinPhi + normal.y * cosTheta;
-          const sampleZ =
-            basis.tz * sinThetaCosPhi + basis.bz * sinThetaSinPhi + normal.z * cosTheta;
-          const sample = sampleEnvironment(texture, sampleX, sampleY, sampleZ);
-          irradianceR += sample.x * sampleWeight;
-          irradianceG += sample.y * sampleWeight;
-          irradianceB += sample.z * sampleWeight;
-        }
+      for (let phiIndex = 0; phiIndex < phiSamples; phiIndex++) {
+        const samplePhi = (phiIndex + 0.5) * phiStep;
+        const sinThetaCosPhi = sinTheta * Math.cos(samplePhi);
+        const sinThetaSinPhi = sinTheta * Math.sin(samplePhi);
+        const sampleX = basis.tx * sinThetaCosPhi + basis.bx * sinThetaSinPhi + normal.x * cosTheta;
+        const sampleY = basis.ty * sinThetaCosPhi + basis.by * sinThetaSinPhi + normal.y * cosTheta;
+        const sampleZ = basis.tz * sinThetaCosPhi + basis.bz * sinThetaSinPhi + normal.z * cosTheta;
+        const sample = sampleEnvironment(texture, sampleX, sampleY, sampleZ);
+        irradianceR += sample.x * sampleWeight;
+        irradianceG += sample.y * sampleWeight;
+        irradianceB += sample.z * sampleWeight;
       }
-
-      const base = (y * width + x) * 3;
-      map[base] = irradianceR;
-      map[base + 1] = irradianceG;
-      map[base + 2] = irradianceB;
     }
+
+    map[texel * 3] = irradianceR;
+    map[texel * 3 + 1] = irradianceG;
+    map[texel * 3 + 2] = irradianceB;
   }
 
   return map;
@@ -323,59 +313,55 @@ const buildDiffuseIrradianceLut = (
 
 const buildSpecularPrefilterLut = (
   texture: Texture,
-  width: number,
-  height: number,
+  size: number,
   roughnessLutSize: number,
   sampleCount: number,
 ) => {
-  const map = new Float32Array(width * height * roughnessLutSize * 3);
+  const texels = 6 * size * size;
+  const map = new Float32Array(texels * roughnessLutSize * 3);
 
   for (let roughnessIndex = 0; roughnessIndex < roughnessLutSize; roughnessIndex++) {
     const roughness = Math.max(0.045, roughnessIndex / (roughnessLutSize - 1));
     const alpha = roughness * roughness;
     const samples = buildGgxSamples(alpha * alpha, sampleCount);
 
-    for (let y = 0; y < height; y++) {
-      const v = (y + 0.5) / height;
-      for (let x = 0; x < width; x++) {
-        const u = (x + 0.5) / width;
-        const reflection = latLongUvToDirection(u, v);
-        const basis = buildBasis(reflection.x, reflection.y, reflection.z);
+    for (let texel = 0; texel < texels; texel++) {
+      const reflection = cubeMapTexelDirection(texel, size);
+      const basis = buildBasis(reflection.x, reflection.y, reflection.z);
 
-        let prefilteredR = 0;
-        let prefilteredG = 0;
-        let prefilteredB = 0;
-        let totalWeight = 0;
+      let prefilteredR = 0;
+      let prefilteredG = 0;
+      let prefilteredB = 0;
+      let totalWeight = 0;
 
-        for (let sampleIndex = 0; sampleIndex < sampleCount; sampleIndex++) {
-          const hLocalX = samples.hx[sampleIndex];
-          const hLocalY = samples.hy[sampleIndex];
-          const cosTheta = samples.hz[sampleIndex];
-          const hx = basis.tx * hLocalX + basis.bx * hLocalY + reflection.x * cosTheta;
-          const hy = basis.ty * hLocalX + basis.by * hLocalY + reflection.y * cosTheta;
-          const hz = basis.tz * hLocalX + basis.bz * hLocalY + reflection.z * cosTheta;
-          const vDotH = Math.max(reflection.x * hx + reflection.y * hy + reflection.z * hz, 0);
-          const lx = 2 * vDotH * hx - reflection.x;
-          const ly = 2 * vDotH * hy - reflection.y;
-          const lz = 2 * vDotH * hz - reflection.z;
-          const nDotL = Math.max(reflection.x * lx + reflection.y * ly + reflection.z * lz, 0);
-          if (nDotL <= 0) {
-            continue;
-          }
-
-          const sample = sampleEnvironment(texture, lx, ly, lz);
-          prefilteredR += sample.x * nDotL;
-          prefilteredG += sample.y * nDotL;
-          prefilteredB += sample.z * nDotL;
-          totalWeight += nDotL;
+      for (let sampleIndex = 0; sampleIndex < sampleCount; sampleIndex++) {
+        const hLocalX = samples.hx[sampleIndex];
+        const hLocalY = samples.hy[sampleIndex];
+        const cosTheta = samples.hz[sampleIndex];
+        const hx = basis.tx * hLocalX + basis.bx * hLocalY + reflection.x * cosTheta;
+        const hy = basis.ty * hLocalX + basis.by * hLocalY + reflection.y * cosTheta;
+        const hz = basis.tz * hLocalX + basis.bz * hLocalY + reflection.z * cosTheta;
+        const vDotH = Math.max(reflection.x * hx + reflection.y * hy + reflection.z * hz, 0);
+        const lx = 2 * vDotH * hx - reflection.x;
+        const ly = 2 * vDotH * hy - reflection.y;
+        const lz = 2 * vDotH * hz - reflection.z;
+        const nDotL = Math.max(reflection.x * lx + reflection.y * ly + reflection.z * lz, 0);
+        if (nDotL <= 0) {
+          continue;
         }
 
-        const base = ((roughnessIndex * height + y) * width + x) * 3;
-        const weightScale = totalWeight > 0 ? 1 / totalWeight : 0;
-        map[base] = prefilteredR * weightScale;
-        map[base + 1] = prefilteredG * weightScale;
-        map[base + 2] = prefilteredB * weightScale;
+        const sample = sampleEnvironment(texture, lx, ly, lz);
+        prefilteredR += sample.x * nDotL;
+        prefilteredG += sample.y * nDotL;
+        prefilteredB += sample.z * nDotL;
+        totalWeight += nDotL;
       }
+
+      const base = (roughnessIndex * texels + texel) * 3;
+      const weightScale = totalWeight > 0 ? 1 / totalWeight : 0;
+      map[base] = prefilteredR * weightScale;
+      map[base + 1] = prefilteredG * weightScale;
+      map[base + 2] = prefilteredB * weightScale;
     }
   }
 
@@ -428,28 +414,25 @@ const buildSpecularBrdfLut = (lutSize: number, sampleCount: number) => {
   return lut;
 };
 
-export const buildEnvironmentIbl = (environmentTexture: Texture): IblData => {
+export const buildEnvironmentIbl = (hdrTexture: Texture): IblData => {
+  // Each texel averages a limited number of samples, so blur the source to keep noise out of them
+  const environmentTexture = hdrTexture.buildMipmaps().mipmaps[2];
   return {
     diffuseIrradianceMap: buildDiffuseIrradianceLut(
       environmentTexture,
-      diffuseIrradianceMapWidth,
-      diffuseIrradianceMapHeight,
+      diffuseIrradianceMapSize,
       diffuseIrradianceThetaSamples,
       diffuseIrradiancePhiSamples,
     ),
-    diffuseIrradianceMapWidth,
-    diffuseIrradianceMapHeight,
+    diffuseIrradianceMapSize,
     specularPrefilterMap: buildSpecularPrefilterLut(
       environmentTexture,
-      specularPrefilterMapWidth,
-      specularPrefilterMapHeight,
+      specularPrefilterMapSize,
       specularPrefilterRoughnessLutSize,
       specularPrefilterSampleCount,
     ),
     specularBrdfLut: buildSpecularBrdfLut(specularBrdfLutSize, specularBrdfSampleCount),
-    specularPrefilterMapWidth,
-    specularPrefilterMapHeight,
-    specularPrefilterLayerStride: specularPrefilterMapWidth * specularPrefilterMapHeight * 3,
+    specularPrefilterMapSize,
     specularPrefilterRoughnessMaxIndex: specularPrefilterRoughnessLutSize - 1,
     specularBrdfLutSize,
     specularBrdfLutMaxIndex: specularBrdfLutSize - 1,
