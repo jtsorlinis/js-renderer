@@ -1,4 +1,4 @@
-import { Vector3, Matrix4, Vector4 } from "../maths";
+import { Vector3, Matrix4, Vector4, intPow } from "../maths";
 import type { Mesh } from "../utils/mesh";
 import { BaseShader } from "./BaseShader";
 
@@ -32,7 +32,7 @@ export class GouraudShader extends BaseShader<Uniforms> {
       ? this.uniforms.worldViewDir
       : this.uniforms.worldCamPos.subtract(worldPos).normalize();
     const halfwayDir = worldViewDir.add(this.uniforms.worldLightDir).normalize();
-    let spec = Math.pow(Math.max(worldNormal.dot(halfwayDir), 0), shininess);
+    let spec = intPow(Math.max(worldNormal.dot(halfwayDir), 0), shininess);
     spec *= specularStrength;
 
     const diffuse = Math.max(worldNormal.dot(this.uniforms.worldLightDir), 0);
