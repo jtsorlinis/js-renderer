@@ -20,10 +20,9 @@ import { resolveShadingSelection, type RenderMode } from "./renderSettings";
 import { loadHdrTexture } from "./utils/hdrLoader";
 import { TiledWorkerRenderer, type FrameTransforms } from "./workers/TiledWorkerRenderer";
 
-const CANVAS_WIDTH = 800;
-const CANVAS_HEIGHT = 600;
-// The multithreaded renderer draws at double resolution, so the aspect ratio is the same
-const ASPECT_RATIO = CANVAS_WIDTH / CANVAS_HEIGHT;
+const CANVAS_HEIGHT = 720;
+const MULTITHREADED_CANVAS_HEIGHT = 1200;
+const ASPECT_RATIO = 4 / 3;
 const FOV = 50;
 const TAN_HALF_FOV = Math.tan((FOV * Math.PI) / 360);
 const INITIAL_CAMERA_Z = -3;
@@ -128,10 +127,8 @@ const selectRenderer = () => {
 selectRenderer();
 
 const setRenderResolution = () => {
-  // The multithreaded renderer draws at double resolution
-  const scale = workerRenderer ? 2 : 1;
-  const width = CANVAS_WIDTH * scale;
-  const height = CANVAS_HEIGHT * scale;
+  const height = workerRenderer ? MULTITHREADED_CANVAS_HEIGHT : CANVAS_HEIGHT;
+  const width = height * ASPECT_RATIO;
 
   canvas.width = width;
   canvas.height = height;

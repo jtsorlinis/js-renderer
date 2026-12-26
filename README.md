@@ -42,7 +42,7 @@ Then open the local Vite URL, usually `http://localhost:5173`.
 
 ## Multithreaded Rendering
 
-The **Multithreaded** checkbox (on by default) splits each frame across Web Workers and renders at 1600x1200 instead of 800x600. It's an optional layer on top of the renderer: everything it adds lives in `src/workers/`, and the workers draw with the same `triangle()`, `line()` and shaders as the single-threaded path. If you're here to learn how the rasteriser works, start with `draw()` in `src/main.ts` and `src/drawing/`, and come back to this later.
+The **Multithreaded** checkbox (on by default) splits each frame across Web Workers and renders at 1600x1200 instead of 960x720. It's an optional layer on top of the renderer: everything it adds lives in `src/workers/`, and the workers draw with the same `triangle()`, `line()` and shaders as the single-threaded path. If you're here to learn how the rasteriser works, start with `draw()` in `src/main.ts` and `src/drawing/`, and come back to this later.
 
 It works a bit like the tile-based GPUs in most phones:
 
