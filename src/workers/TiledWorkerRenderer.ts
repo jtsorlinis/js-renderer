@@ -206,6 +206,8 @@ export class TiledWorkerRenderer {
       const p1 = shader.vertexPosition(indices[t * 3 + 1]);
       const p2 = shader.vertexPosition(indices[t * 3 + 2]);
 
+      // triangle() skips triangles that aren't fully between the near and far planes. line() tests
+      // each edge on its own, so in the wireframe modes they can still have an edge to draw.
       if (filled) {
         if (p0.z < 0 || p1.z < 0 || p2.z < 0) continue;
         if (p0.z > 1 || p1.z > 1 || p2.z > 1) continue;

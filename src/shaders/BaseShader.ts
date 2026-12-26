@@ -71,12 +71,13 @@ export abstract class BaseShader<TUniforms = unknown> {
   shadeVertex = (vertexId: number, viewport: Viewport, snapVertices = false) => {
     this.vertexId = vertexId;
     const position = this.vertex().perspectiveDivide().viewportTransform(viewport);
-    this.v2f(this.position, snapVertices ? position.snapToPixel() : position);
+    // The PS1 could only place vertices on whole pixels, which makes its models wobble as they move
+    if (snapVertices) position.snapToPixel();
+    this.v2f(this.position, position);
   };
 
   // Vertex stage: runs the vertex shader once for every vertex, and converts the position it
-  // returns to screen space. The PS1 could only place vertices on whole pixels, which is what
-  // snapVertices does.
+  // returns to screen space
   shadeVertices = (vertexCount: number, viewport: Viewport, snapVertices = false) => {
     this.resize(vertexCount);
     for (let vertexId = 0; vertexId < vertexCount; vertexId++) {

@@ -29,7 +29,7 @@ let frameWidth = 1;
 let frameHeight = 1;
 let rowBytes = 4;
 let shadowMap = new DepthTexture(1, 1);
-// Band heights differ by at most a row, so this holds one or two targets that every band reuses
+// Bands come in one or two heights, so this holds one or two targets that every band reuses
 let targets = new Map<number, BandTarget>();
 // Shared with the main thread and the other workers
 let nextBand: Int32Array = new Int32Array(1);

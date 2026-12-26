@@ -8,8 +8,8 @@ export const edgeFunction = (a: Vector4, b: Vector4, c: Vector2 | Vector4) => {
   return (c.x - a.x) * (b.y - a.y) - (c.y - a.y) * (b.x - a.x);
 };
 
-// Snapped vertices put many pixels right on the edge between two triangles. Rounding can place those
-// just outside both, which would leave holes, so this lets them count as inside.
+// Snapped vertices put many pixels right on the edge two triangles share. Tiny errors in u, v and w
+// can place those just outside both, which would leave holes, so this lets them count as inside.
 const edgeEpsilon = -1e-6;
 
 // Draws the triangle that shader.assembleTriangle() picked out. Its vertices are already in screen
@@ -88,6 +88,8 @@ export const triangle = (
             bc.u = u;
             bc.v = v;
             bc.w = w;
+            // Get perspective-correct barycentric coordinates. The PS1 couldn't do this, so its
+            // textures warp.
             if (perspectiveCorrect) {
               const invW = 1 / (p0.w * u + p1.w * v + p2.w * w);
               bc.u = u * invW * p0.w;

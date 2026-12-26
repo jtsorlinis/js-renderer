@@ -55,8 +55,8 @@ export class GouraudShader extends BaseShader<Uniforms> {
   fragment = () => {
     let baseColor = new Vector3(0.75, 0.75, 0.75);
     if (!this.uniforms.disableTexture) {
-      // Both read the full texture, which is mipmap level 0
       const { colorTexture } = this.uniforms.material;
+      // Both ways of sampling read the full texture, which is mipmap level 0
       baseColor =
         this.uniforms.textureFiltering === "bilinear"
           ? this.sampleFiltered(colorTexture, this.vUv, 0)
