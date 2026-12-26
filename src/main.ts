@@ -300,7 +300,7 @@ const buildTransforms = (): FrameTransforms => {
 
   // 3) Build light-space transform (for shadow mapping).
   const lightViewMat = Matrix4.LookAt(lightDir.scale(5), Vector3.Zero);
-  const lightProjMat = Matrix4.Ortho(shadowOrthoSize, 1, 1, 10);
+  const lightProjMat = Matrix4.Ortho(shadowOrthoSize * modelScale.x, 1, 1, 10);
   const worldLightSpaceMat = lightProjMat.multiply(lightViewMat);
 
   // 4) Build camera transform and final clip transform.
