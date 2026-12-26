@@ -34,6 +34,7 @@ const ROTATION_SPEED = 0.2;
 const ROTATE_SENSITIVITY = 250;
 const PAN_SENSITIVITY = 250;
 const ZOOM_SENSITIVITY = 100;
+const MIN_ORTHO_SIZE = 0.1;
 const FPS_UPDATE_INTERVAL_MS = 250;
 const INITIAL_MODEL: ModelKey = "dice";
 
@@ -291,7 +292,7 @@ const buildTransforms = (isOrtho: boolean): FrameTransforms => {
   // 4) Build camera transform and final clip transform.
   const viewMat = Matrix4.LookTo(camPos, cameraLookDir, Vector3.Up);
   const projMat = isOrtho
-    ? Matrix4.Ortho(orthoSize, ASPECT_RATIO)
+    ? Matrix4.Ortho(Math.max(MIN_ORTHO_SIZE, orthoSize), ASPECT_RATIO)
     : Matrix4.Perspective(FOV, ASPECT_RATIO);
   const mvp = projMat.multiply(viewMat).multiply(modelMat);
 
