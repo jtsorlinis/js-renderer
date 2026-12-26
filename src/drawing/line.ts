@@ -5,7 +5,7 @@ import { Vector3, Vector4 } from "../maths";
 const WHITE = new Vector3(1, 1, 1);
 const depthEpsilon = 0.001;
 
-// Bresenham's line algorithm
+// Bresenham's line algorithm, between two points in screen space
 export const line = (
   start: Vector4,
   end: Vector4,
@@ -17,38 +17,32 @@ export const line = (
   if (start.z > 1 || end.z > 1) return;
 
   // Clip lines that are fully outside the viewport
-  if (start.x < -1 && end.x < -1) return;
-  if (start.x > 1 && end.x > 1) return;
-  if (start.y < -1 && end.y < -1) return;
-  if (start.y > 1 && end.y > 1) return;
+  if (start.x < 0 && end.x < 0) return;
+  if (start.x > buffer.width && end.x > buffer.width) return;
+  if (start.y < 0 && end.y < 0) return;
+  if (start.y > buffer.height && end.y > buffer.height) return;
 
-  // Viewport transform
-  start = buffer.viewportTransform(start);
-  end = buffer.viewportTransform(end);
-
-  // Truncate to whole pixels (toward zero)
-  let s = start.truncate();
-  let e = end.truncate();
+  // Round down to whole pixels
+  let s = start.floor();
+  let e = end.floor();
 
   const dx = Math.abs(e.x - s.x);
   const dy = Math.abs(e.y - s.y);
   const sx = s.x < e.x ? 1 : -1;
   const sy = s.y < e.y ? 1 : -1;
-  const steps = Math.max(dx, dy) || 1;
-  const dz = (end.z - start.z) / steps;
-  let z = start.z;
+  const steps = Math.max(dx, dy);
+  const dz = (end.z - start.z) / (steps || 1);
   let err = dx - dy;
-  let step = 0;
 
-  while (true) {
+  for (let step = 0; step <= steps; step++) {
     if (s.x >= 0 && s.x < buffer.width && s.y >= 0 && s.y < buffer.height) {
       const index = s.x + s.y * buffer.width;
+      const z = start.z + dz * step;
       if (!depthBuffer || z <= depthBuffer.data[index] + depthEpsilon) {
         buffer.setPixel(index, WHITE);
       }
     }
 
-    if (s.x === e.x && s.y === e.y) break;
     const e2 = 2 * err;
     if (e2 > -dy) {
       err -= dy;
@@ -58,8 +52,5 @@ export const line = (
       err += dx;
       s.y += sy;
     }
-
-    step++;
-    z = start.z + dz * step;
   }
 };

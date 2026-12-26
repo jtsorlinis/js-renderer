@@ -45,11 +45,9 @@ export class TexturedShader extends BaseShader<Uniforms> {
     // Read interpolated values at this pixel.
     const worldNormal = this.interpolateVec3(this.vWorldNormal).normalize();
     const worldPos = this.interpolateVec3(this.vWorldPos);
-    const uv = this.interpolateVec2(this.vUV);
 
     // Sample albedo texture.
-    const pixelUvArea = this.pixelUvArea(this.vUV);
-    const baseColor = this.sampleFiltered(this.uniforms.material.colorTexture, uv, pixelUvArea);
+    const baseColor = this.sampleFiltered(this.uniforms.material.colorTexture, this.vUV);
 
     // Basic Blinn-Phong lighting in world space.
     const worldViewDir = this.uniforms.orthographic

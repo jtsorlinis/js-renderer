@@ -1,5 +1,9 @@
 import { DepthTexture, Texture } from "../drawing";
-import { clamp, Vector2, Vector3, Vector4 } from "../maths";
+import type { Material } from "../materials/Material";
+import { bilinear, clamp, Matrix4, Vector2, Vector3, Vector4, type Viewport } from "../maths";
+
+const minShadowBias = 0.001;
+const maxShadowBias = 0.005;
 
 type VectorClass = typeof Vector2 | typeof Vector3 | typeof Vector4;
 
@@ -22,16 +26,19 @@ export abstract class BaseShader<TUniforms = unknown> {
   v0 = 0;
   v1 = 0;
   v2 = 0;
+  // The pixel's barycentric coordinates: how much of each vertex to blend in. Set by triangle().
   bc = { u: 0, v: 0, w: 0 };
+  // The triangle's area in pixels
   pixelArea = 1;
-  // -1 until pixelUvArea() works it out
-  private trianglePixelUvArea = -1;
+  // What mipmapLevel() worked out last, and the texture it was for
+  private lastMipmapLevel = 0;
+  private lastTexture: Texture | undefined = undefined;
 
   private varyings: Varying[] = [];
 
   startTriangle = (pixelArea: number) => {
     this.pixelArea = pixelArea;
-    this.trianglePixelUvArea = -1;
+    this.lastTexture = undefined;
   };
 
   varying = <C extends VectorClass>(type: C): Varying<C> => {
@@ -40,7 +47,7 @@ export abstract class BaseShader<TUniforms = unknown> {
     return varying;
   };
 
-  // What vertex() returned for every vertex, after the perspective divide
+  // What vertex() returned for every vertex, converted to screen space
   position = this.varying(Vector4);
 
   v2f = <C extends VectorClass>(varying: Varying<C>, value: InstanceType<C>) => {
@@ -61,37 +68,32 @@ export abstract class BaseShader<TUniforms = unknown> {
     }
   };
 
-  shadeVertex = (vertexId: number) => {
+  shadeVertex = (vertexId: number, viewport: Viewport) => {
     this.vertexId = vertexId;
-    this.v2f(this.position, this.vertex().perspectiveDivide());
+    this.v2f(this.position, this.vertex().perspectiveDivide().viewportTransform(viewport));
   };
 
-  // Vertex stage: runs the vertex shader once for every vertex
-  shadeVertices = (vertexCount: number) => {
+  // Vertex stage: runs the vertex shader once for every vertex, and converts the position it
+  // returns to screen space
+  shadeVertices = (vertexCount: number, viewport: Viewport) => {
     this.resize(vertexCount);
     for (let vertexId = 0; vertexId < vertexCount; vertexId++) {
-      this.shadeVertex(vertexId);
+      this.shadeVertex(vertexId, viewport);
     }
   };
 
-  // Points the shader at a triangle and copies its vertices' positions into verts
-  assembleTriangle = (triangleId: number, indices: Uint32Array, verts: Vector4[]) => {
+  // Points the shader at a triangle
+  assembleTriangle = (triangleId: number, indices: Uint32Array) => {
     this.triangleId = triangleId;
     this.v0 = indices[triangleId * 3];
     this.v1 = indices[triangleId * 3 + 1];
     this.v2 = indices[triangleId * 3 + 2];
-    this.readPosition(this.v0, verts[0]);
-    this.readPosition(this.v1, verts[1]);
-    this.readPosition(this.v2, verts[2]);
   };
 
-  private readPosition = (vertexId: number, out: Vector4) => {
+  vertexPosition = (vertexId: number) => {
     const data = this.position.data;
     const offset = vertexId * 4;
-    out.x = data[offset];
-    out.y = data[offset + 1];
-    out.z = data[offset + 2];
-    out.w = data[offset + 3];
+    return new Vector4(data[offset], data[offset + 1], data[offset + 2], data[offset + 3]);
   };
 
   interpolateVec2 = (varying: Varying<typeof Vector2>) => {
@@ -130,21 +132,12 @@ export abstract class BaseShader<TUniforms = unknown> {
     );
   };
 
-  private toTexelIndex = (uv: Vector2 | Vector3 | Vector4, width: number, height: number) => {
-    const x = Math.max(0, Math.min(width - 1, ~~(uv.x * width)));
-    const y = Math.max(0, Math.min(height - 1, ~~((1 - uv.y) * height)));
-    return x + y * width;
-  };
-
-  sample = (texture: Texture, uv: Vector2): Vector3 => {
-    const texel = this.toTexelIndex(uv, texture.width, texture.height);
-    const index = texel * 3;
-    return new Vector3(texture.data[index], texture.data[index + 1], texture.data[index + 2]);
-  };
-
-  // UV-space area covered by one pixel of the current triangle, for choosing a mipmap
-  pixelUvArea = (uvs: Varying<typeof Vector2>) => {
-    if (this.trianglePixelUvArea < 0) {
+  // The mipmap level with about one texel per pixel. Each level has a quarter of the texels of the
+  // one before, so it's log4 (half of log2) of how many texels of the full texture land on a pixel.
+  // It's the same for the whole triangle, so it's only worked out again for another texture. (No
+  // shader reads the same texture with different UVs.)
+  private mipmapLevel = (texture: Texture, uvs: Varying<typeof Vector2>) => {
+    if (texture !== this.lastTexture) {
       const d = uvs.data;
       const a = this.v0 * 2;
       const b = this.v1 * 2;
@@ -152,66 +145,102 @@ export abstract class BaseShader<TUniforms = unknown> {
       const uvArea =
         Math.abs((d[b] - d[a]) * (d[c + 1] - d[a + 1]) - (d[b + 1] - d[a + 1]) * (d[c] - d[a])) *
         0.5;
-      this.trianglePixelUvArea = uvArea / this.pixelArea;
+      const texelsPerPixel = (uvArea * texture.width * texture.height) / this.pixelArea;
+      const level = texelsPerPixel > 1 ? Math.round(Math.log2(texelsPerPixel) / 2) : 0;
+      this.lastMipmapLevel = Math.min(level, texture.mipmaps.length - 1);
+      this.lastTexture = texture;
     }
-    return this.trianglePixelUvArea;
+    return this.lastMipmapLevel;
   };
 
-  sampleFiltered = (texture: Texture, uv: Vector2, pixelUvArea = 0): Vector3 => {
-    const mipmap = texture.mipmapFor(pixelUvArea);
-    const data = mipmap.data;
-    const width = mipmap.width;
-    const height = mipmap.height;
-    const xCoord = uv.x * width - 0.5;
-    const yCoord = (1 - uv.y) * height - 0.5;
-    const x0 = Math.floor(xCoord);
-    const y0 = Math.floor(yCoord);
-    const xBlend = xCoord - x0;
-    const yBlend = yCoord - y0;
-    const rowStride = width * 3;
-    const xOffset0 = clamp(x0, 0, width - 1) * 3;
-    const xOffset1 = clamp(x0 + 1, 0, width - 1) * 3;
-    const rowOffset0 = clamp(y0, 0, height - 1) * rowStride;
-    const rowOffset1 = clamp(y0 + 1, 0, height - 1) * rowStride;
-    const base00 = rowOffset0 + xOffset0;
-    const base10 = rowOffset0 + xOffset1;
-    const base01 = rowOffset1 + xOffset0;
-    const base11 = rowOffset1 + xOffset1;
-    const r00 = data[base00];
-    const g00 = data[base00 + 1];
-    const b00 = data[base00 + 2];
-    const r01 = data[base01];
-    const g01 = data[base01 + 1];
-    const b01 = data[base01 + 2];
-    const r0 = r00 + (data[base10] - r00) * xBlend;
-    const r1 = r01 + (data[base11] - r01) * xBlend;
-    const g0 = g00 + (data[base10 + 1] - g00) * xBlend;
-    const g1 = g01 + (data[base11 + 1] - g01) * xBlend;
-    const b0 = b00 + (data[base10 + 2] - b00) * xBlend;
-    const b1 = b01 + (data[base11 + 2] - b01) * xBlend;
-    return new Vector3(r0 + (r1 - r0) * yBlend, g0 + (g1 - g0) * yBlend, b0 + (b1 - b0) * yBlend);
+  // Reads one texture at this pixel
+  sampleFiltered = (texture: Texture, uvs: Varying<typeof Vector2>) => {
+    const level = this.mipmapLevel(texture, uvs);
+    const uv = this.interpolateVec2(uvs);
+    const { topLeft, topRight, bottomLeft, bottomRight, x, y } = texture.findTexels(uv, level);
+    const { data } = texture.mipmaps[level];
+    return new Vector3(
+      bilinear(data, topLeft, topRight, bottomLeft, bottomRight, x, y),
+      bilinear(data, topLeft + 1, topRight + 1, bottomLeft + 1, bottomRight + 1, x, y),
+      bilinear(data, topLeft + 2, topRight + 2, bottomLeft + 2, bottomRight + 2, x, y),
+    );
   };
 
-  sampleShadow = (depthTexture: DepthTexture, lightSpacePos: Vector3, bias: number) => {
-    const data = depthTexture.data;
-    const width = depthTexture.width;
+  // Reads all of a material's textures at this pixel. They're the same size, so the same four
+  // texels do for each. Written out in full, because a helper that returns vectors is slower.
+  sampleMaterial = (
+    { colorTexture, normalTexture, ormTexture }: Material,
+    uvs: Varying<typeof Vector2>,
+  ) => {
+    const level = this.mipmapLevel(colorTexture, uvs);
+    const uv = this.interpolateVec2(uvs);
+    const { topLeft, topRight, bottomLeft, bottomRight, x, y } = colorTexture.findTexels(uv, level);
+    const color = colorTexture.mipmaps[level].data;
+    const normal = normalTexture.mipmaps[level].data;
+    const orm = ormTexture.mipmaps[level].data;
+    return {
+      baseColor: new Vector3(
+        bilinear(color, topLeft, topRight, bottomLeft, bottomRight, x, y),
+        bilinear(color, topLeft + 1, topRight + 1, bottomLeft + 1, bottomRight + 1, x, y),
+        bilinear(color, topLeft + 2, topRight + 2, bottomLeft + 2, bottomRight + 2, x, y),
+      ),
+      normalTexel: new Vector3(
+        bilinear(normal, topLeft, topRight, bottomLeft, bottomRight, x, y),
+        bilinear(normal, topLeft + 1, topRight + 1, bottomLeft + 1, bottomRight + 1, x, y),
+        bilinear(normal, topLeft + 2, topRight + 2, bottomLeft + 2, bottomRight + 2, x, y),
+      ),
+      orm: new Vector3(
+        bilinear(orm, topLeft, topRight, bottomLeft, bottomRight, x, y),
+        bilinear(orm, topLeft + 1, topRight + 1, bottomLeft + 1, bottomRight + 1, x, y),
+        bilinear(orm, topLeft + 2, topRight + 2, bottomLeft + 2, bottomRight + 2, x, y),
+      ),
+    };
+  };
+
+  // Turns a normal map texel from tangent space, where +Z points straight out of the surface, to
+  // world space. Only the result is normalised: the interpolated vectors are a little short between
+  // vertices, but that hardly changes its direction. (Tools that bake normal maps by the MikkTSpace
+  // convention expect it done this way.)
+  tangentToWorld = (
+    texel: Vector3,
+    normals: Varying<typeof Vector3>,
+    tangents: Varying<typeof Vector4>,
+  ) => {
+    const n = this.interpolateVec3(normals);
+    const t = this.interpolateVec4(tangents);
+    // The bitangent is n x t, flipped unless the texture is mirrored
+    const b = n.cross(t).scale(t.w < 0 ? -1 : 1);
+    return new Vector3(
+      t.x * texel.x + b.x * texel.y + n.x * texel.z,
+      t.y * texel.x + b.y * texel.y + n.y * texel.z,
+      t.z * texel.x + b.z * texel.y + n.z * texel.z,
+    ).normalize();
+  };
+
+  // How much of the light reaches worldPos, from 0 (in shadow) to 1. Testing 3x3 texels and
+  // averaging the results softens the shadow's edge (percentage-closer filtering).
+  sampleShadow = (
+    { data, width, height }: DepthTexture,
+    worldLightSpaceMat: Matrix4,
+    worldPos: Vector3,
+    nDotL: number,
+  ) => {
+    // The light's projection is orthographic, so there's no perspective to divide by
+    const lightSpacePos = worldLightSpaceMat.transformPoint(worldPos);
+    // The more a surface is turned away from the light, the more bias it needs to not shadow itself
+    const bias = minShadowBias + (maxShadowBias - minShadowBias) * (1 - nDotL);
     const compareDepth = lightSpacePos.z - bias;
-    const centerX = Math.floor(lightSpacePos.x * width);
-    const centerY = Math.floor((1 - lightSpacePos.y) * depthTexture.height);
-
-    const x0 = Math.max(0, Math.min(width - 1, centerX - 1));
-    const x1 = Math.max(0, Math.min(width - 1, centerX));
-    const x2 = Math.max(0, Math.min(width - 1, centerX + 1));
+    // Where that is in the shadow map, converted as in viewportTransform(). It's kept one texel in
+    // from the edge, so that all 3x3 are there.
+    const centerX = clamp(~~((lightSpacePos.x * 0.5 + 0.5) * width), 1, width - 2);
+    const centerY = clamp(~~((0.5 - lightSpacePos.y * 0.5) * height), 1, height - 2);
 
     let litSamples = 0;
-    for (let offsetY = -1; offsetY <= 1; offsetY++) {
-      const iy = Math.max(0, Math.min(depthTexture.height - 1, centerY + offsetY));
-      const rowBase = iy * width;
-      litSamples += compareDepth <= data[rowBase + x0] ? 1 : 0;
-      litSamples += compareDepth <= data[rowBase + x1] ? 1 : 0;
-      litSamples += compareDepth <= data[rowBase + x2] ? 1 : 0;
+    for (let y = centerY - 1; y <= centerY + 1; y++) {
+      for (let x = centerX - 1; x <= centerX + 1; x++) {
+        if (compareDepth <= data[y * width + x]) litSamples++;
+      }
     }
-
     return litSamples / 9;
   };
 }

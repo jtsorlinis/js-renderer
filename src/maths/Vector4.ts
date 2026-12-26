@@ -1,5 +1,8 @@
 import { Vector3 } from ".";
 
+// The size in pixels of the area being drawn to
+export type Viewport = { width: number; height: number };
+
 export class Vector4 {
   static readonly size = 4;
 
@@ -8,7 +11,7 @@ export class Vector4 {
   z: number;
   w: number;
 
-  constructor(x: number = 0, y: number = 0, z: number = 0, w: number = 0) {
+  constructor(x: number, y: number, z: number, w: number) {
     this.x = x;
     this.y = y;
     this.z = z;
@@ -19,10 +22,6 @@ export class Vector4 {
     return new Vector3(this.x, this.y, this.z);
   }
 
-  public dot3(v: Vector3) {
-    return this.x * v.x + this.y * v.y + this.z * v.z;
-  }
-
   public normalize3() {
     const invLength = 1 / Math.sqrt(this.x * this.x + this.y * this.y + this.z * this.z);
     this.x *= invLength;
@@ -31,8 +30,13 @@ export class Vector4 {
     return this;
   }
 
-  truncate() {
-    return new Vector4(~~this.x, ~~this.y, ~~this.z, ~~this.w);
+  floor() {
+    return new Vector4(
+      Math.floor(this.x),
+      Math.floor(this.y),
+      Math.floor(this.z),
+      Math.floor(this.w),
+    );
   }
 
   // Converts clip space to NDC in place and keeps reciprocal W for perspective-correct interpolation.
@@ -42,6 +46,13 @@ export class Vector4 {
     this.y *= invW;
     this.z *= invW;
     this.w = invW;
+    return this;
+  }
+
+  // Converts NDC to screen space in place: x and y go from [-1, 1] to pixels, with y pointing down.
+  viewportTransform({ width, height }: Viewport) {
+    this.x = (this.x + 1) * (width * 0.5);
+    this.y = (-this.y + 1) * (height * 0.5);
     return this;
   }
 }

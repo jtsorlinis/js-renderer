@@ -1,3 +1,5 @@
+import { bilinear, clamp, Vector2 } from "../maths";
+
 const TEXTURE_SIZE_LIMIT = 2048;
 
 export type TextureType = "color" | "normal";
@@ -81,15 +83,49 @@ export class Texture {
     return this;
   }
 
-  // The mipmap with about one texel per pixel
-  mipmapFor(pixelUvArea: number) {
-    let texelsPerPixel = pixelUvArea * this.width * this.height;
-    let level = 0;
-    while (texelsPerPixel >= 2 && level < this.mipmaps.length - 1) {
-      texelsPerPixel *= 0.25;
-      level++;
+  // The four texels around uv in one of the mipmaps, for bilinear(): where each starts in its data,
+  // and how far uv is from the top left one
+  findTexels(uv: Vector2, level: number) {
+    const { width, height } = this.mipmaps[level];
+    const x = clamp(uv.x * width - 0.5, 0, width - 1);
+    const y = clamp((1 - uv.y) * height - 0.5, 0, height - 1);
+    const left = ~~x;
+    const top = ~~y;
+    const right = Math.min(left + 1, width - 1);
+    const bottom = Math.min(top + 1, height - 1);
+    return {
+      topLeft: (top * width + left) * 3,
+      topRight: (top * width + right) * 3,
+      bottomLeft: (bottom * width + left) * 3,
+      bottomRight: (bottom * width + right) * 3,
+      x: x - left,
+      y: y - top,
+    };
+  }
+
+  // Stretches the texture to a new size
+  resize(width: number, height: number) {
+    if (width === this.width && height === this.height) return this;
+    const data = new Float32Array(width * height * 3);
+    for (let row = 0; row < height; row++) {
+      for (let column = 0; column < width; column++) {
+        const uv = new Vector2((column + 0.5) / width, 1 - (row + 0.5) / height);
+        const { topLeft, topRight, bottomLeft, bottomRight, x, y } = this.findTexels(uv, 0);
+        const texel = (row * width + column) * 3;
+        for (let i = 0; i < 3; i++) {
+          data[texel + i] = bilinear(
+            this.data,
+            topLeft + i,
+            topRight + i,
+            bottomLeft + i,
+            bottomRight + i,
+            x,
+            y,
+          );
+        }
+      }
     }
-    return this.mipmaps[level];
+    return new Texture(data, width, height);
   }
 
   static get White() {

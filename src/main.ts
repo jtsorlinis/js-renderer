@@ -1,5 +1,5 @@
 import "./style.css";
-import { Matrix4, Vector3, Vector4 } from "./maths";
+import { Matrix4, Vector3 } from "./maths";
 import { DepthTexture, Framebuffer, edgeFunction, line, triangle } from "./drawing";
 import { getModelRadius } from "./utils/mesh";
 import {
@@ -10,8 +10,8 @@ import {
   type ModelOption,
 } from "./utils/modelLoader";
 import {
+  alignSunWithLight,
   buildEnvironmentIbl,
-  estimateEnvironmentYaw,
   rebuildEnvironmentBackdrop,
 } from "./shaders/shaderHelpers";
 import { createShaders } from "./shaders";
@@ -157,10 +157,9 @@ let orthoSize = DEFAULT_ORTHO_SIZE;
 // Derived scene data
 const cameraLookDir = Vector3.Forward;
 const viewDir = cameraLookDir.scale(-1);
-const envYaw = estimateEnvironmentYaw(hdrEnvironment, lightDir);
-const iblData = buildEnvironmentIbl(hdrEnvironment);
+const iblData = buildEnvironmentIbl(alignSunWithLight(hdrEnvironment, lightDir));
 const rebuildBackdrops = () => {
-  rebuildEnvironmentBackdrop(bgBuffer, iblData, ASPECT_RATIO, FOV, envYaw, bgBufferTonemapped);
+  rebuildEnvironmentBackdrop(bgBuffer, iblData, ASPECT_RATIO, FOV, bgBufferTonemapped);
 };
 rebuildBackdrops();
 
@@ -178,8 +177,6 @@ const modelScale = new Vector3(1, 1, 1);
 let rotationPaused = false;
 
 const shaders = createShaders();
-
-const triVerts = [new Vector4(), new Vector4(), new Vector4()];
 
 const updateModelStats = () => {
   trisText.innerText = (model.indices.length / 3).toLocaleString();
@@ -248,27 +245,31 @@ const renderMesh = (
 ) => {
   const { indices } = model;
 
-  // Vertex stage: shade every vertex once. Triangles that share a vertex share the result.
-  activeShader.shadeVertices(model.vertices.length);
+  // Vertex stage: shade every vertex once, and convert its position to pixels of targetBuffer.
+  // Triangles that share a vertex share the result.
+  activeShader.shadeVertices(model.vertices.length, targetBuffer);
 
   const triangleCount = indices.length / 3;
   for (let t = 0; t < triangleCount; t++) {
-    // Primitive assembly: gather the triangle's three shaded vertices.
-    activeShader.assembleTriangle(t, indices, triVerts);
+    // Primitive assembly: pick out the triangle's three shaded vertices.
+    activeShader.assembleTriangle(t, indices);
 
     if (renderMode !== "filled") {
+      const p0 = activeShader.vertexPosition(activeShader.v0);
+      const p1 = activeShader.vertexPosition(activeShader.v1);
+      const p2 = activeShader.vertexPosition(activeShader.v2);
       if (renderMode === "depthWireframe") {
-        if (edgeFunction(triVerts[0], triVerts[1], triVerts[2]) <= 0) continue;
+        if (edgeFunction(p0, p1, p2) <= 0) continue;
       }
 
-      line(triVerts[0], triVerts[1], targetBuffer, depthBuffer);
-      line(triVerts[1], triVerts[2], targetBuffer, depthBuffer);
-      line(triVerts[2], triVerts[0], targetBuffer, depthBuffer);
+      line(p0, p1, targetBuffer, depthBuffer);
+      line(p1, p2, targetBuffer, depthBuffer);
+      line(p2, p0, targetBuffer, depthBuffer);
       continue;
     }
 
     // Rasterization + fragment stage.
-    triangle(triVerts, activeShader, targetBuffer, depthBuffer, tonemap);
+    triangle(activeShader, targetBuffer, depthBuffer, tonemap);
   }
 };
 
@@ -324,7 +325,6 @@ const draw = () => {
     mvp,
     normalMat,
     worldLightDir: lightDir,
-    envYaw,
     worldCamPos: camPos,
     orthographic: isOrtho,
     worldViewDir: viewDir,
@@ -363,7 +363,6 @@ const drawWithWorkers = async (renderer: TiledWorkerRenderer) => {
     model,
     material,
     iblData,
-    envYaw,
     lightDir,
     camPos,
     viewDir,

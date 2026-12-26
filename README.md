@@ -49,7 +49,7 @@ It works a bit like the tile-based GPUs in most phones:
 1. The frame is cut into thin full-width bands.
 2. The main thread works out which bands each triangle touches (binning) and renders the shadow map once.
 3. Each worker takes the next free band from a shared counter, so a worker on a slower core just ends up drawing fewer bands.
-4. A band is drawn into its own small framebuffer. After the perspective divide, `y` is remapped so the band fills the whole -1 to 1 range, which lets the unmodified `triangle()` and `line()` draw into it as if it were a full frame. `x` stays the same because bands are full width.
+4. A band is drawn into its own small framebuffer. Its vertices are moved up so that the band starts at row 0, which lets the unmodified `triangle()` and `line()` draw into it as if it were a full frame. `x` stays the same because bands are full width.
 5. Each band is copied into one shared frame, which is then put on the canvas.
 
 The files:

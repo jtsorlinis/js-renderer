@@ -42,7 +42,6 @@ export interface SerializedScene {
     roughnessFactor: number;
   };
   iblData: IblData;
-  envYaw: { sin: number; cos: number };
   lightDir: Vec3Tuple;
   viewDir: Vec3Tuple;
 }
@@ -176,7 +175,6 @@ export const serializeScene = (
   model: Mesh,
   material: Material,
   iblData: IblData,
-  envYaw: { sin: number; cos: number },
   lightDir: Vector3,
   viewDir: Vector3,
 ): SerializedScene => ({
@@ -197,7 +195,6 @@ export const serializeScene = (
     roughnessFactor: material.roughnessFactor,
   },
   iblData,
-  envYaw,
   lightDir: toTuple(lightDir),
   viewDir: toTuple(viewDir),
 });
@@ -223,7 +220,6 @@ export const deserializeScene = (scene: SerializedScene) => {
     model,
     material,
     iblData: scene.iblData,
-    envYaw: scene.envYaw,
     lightDir: new Vector3(...scene.lightDir),
     viewDir: new Vector3(...scene.viewDir),
   };

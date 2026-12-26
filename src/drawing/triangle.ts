@@ -1,91 +1,64 @@
 import { DepthTexture, Framebuffer } from ".";
-import { Vector4 } from "../maths";
+import { Vector2, Vector4 } from "../maths";
 import { BaseShader } from "../shaders/BaseShader";
 
-export interface Barycentric {
-  u: number;
-  v: number;
-  w: number;
-}
-
-// Calculates the signed area of a triangle from 3 points.
-// Counter-clockwise winding is positive in NDC/Y-up space.
-export const edgeFunction = (a: Vector4, b: Vector4, c: Vector4) => {
-  return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+// Calculates twice the signed area of a triangle from 3 points.
+// Counter-clockwise winding is positive in screen space, where Y points down.
+export const edgeFunction = (a: Vector4, b: Vector4, c: Vector2 | Vector4) => {
+  return (c.x - a.x) * (b.y - a.y) - (c.y - a.y) * (b.x - a.x);
 };
 
-// Only instantiate this once and reuse it
-const bcClip: Barycentric = { u: 0, v: 0, w: 0 };
-
-// Draw a triangle in screen space (pixels)
+// Draws the triangle that shader.assembleTriangle() picked out. Its vertices are already in screen
+// space (pixels).
 export const triangle = (
-  verts: Vector4[],
   shader: BaseShader,
   buffer: Framebuffer,
   depthBuffer: DepthTexture,
   tonemap?: boolean,
 ) => {
-  const v0 = verts[0];
-  const v1 = verts[1];
-  const v2 = verts[2];
+  const p0 = shader.vertexPosition(shader.v0);
+  const p1 = shader.vertexPosition(shader.v1);
+  const p2 = shader.vertexPosition(shader.v2);
 
-  // Skip triangles that aren't fully between the near and far planes [0,1]
-  if (v0.z < 0 || v1.z < 0 || v2.z < 0) return;
-  if (v0.z > 1 || v1.z > 1 || v2.z > 1) return;
-
-  // Scale from [-1, 1] to [0, width] and [0, height]
-  const width = buffer.width;
-  const halfWidth = width * 0.5;
-  const halfHeight = buffer.height * 0.5;
-  const p0x = (v0.x + 1) * halfWidth;
-  const p0y = (-v0.y + 1) * halfHeight;
-  const p1x = (v1.x + 1) * halfWidth;
-  const p1y = (-v1.y + 1) * halfHeight;
-  const p2x = (v2.x + 1) * halfWidth;
-  const p2y = (-v2.y + 1) * halfHeight;
-
-  // Treat counter-clockwise triangles in NDC as front-facing.
-  const area = (p2x - p0x) * (p1y - p0y) - (p2y - p0y) * (p1x - p0x);
+  // Counter-clockwise triangles are front-facing. Skip the others.
+  const area = edgeFunction(p0, p1, p2);
   if (area <= 0) return;
 
+  // Skip triangles that aren't fully between the near and far planes [0,1]
+  if (p0.z < 0 || p1.z < 0 || p2.z < 0) return;
+  if (p0.z > 1 || p1.z > 1 || p2.z > 1) return;
+
   // Calculate bounding box
-  const minX = Math.ceil(Math.max(0, Math.min(p0x, p1x, p2x)));
-  const minY = Math.ceil(Math.max(0, Math.min(p0y, p1y, p2y)));
-  const maxX = ~~Math.min(width - 1, Math.max(p0x, p1x, p2x));
-  const maxY = ~~Math.min(buffer.height - 1, Math.max(p0y, p1y, p2y));
+  const { width, height } = buffer;
+  const minX = Math.ceil(Math.max(0, Math.min(p0.x, p1.x, p2.x)));
+  const minY = Math.ceil(Math.max(0, Math.min(p0.y, p1.y, p2.y)));
+  const maxX = ~~Math.min(width - 1, Math.max(p0.x, p1.x, p2.x));
+  const maxY = ~~Math.min(height - 1, Math.max(p0.y, p1.y, p2.y));
 
   // Skip triangles that fall between pixels
   if (minX > maxX || minY > maxY) return;
 
   // Calculate barycentric coordinates for first pixel
   const invArea = 1 / area;
-  let uRow = ((minX - p1x) * (p2y - p1y) - (minY - p1y) * (p2x - p1x)) * invArea;
-  let vRow = ((minX - p2x) * (p0y - p2y) - (minY - p2y) * (p0x - p2x)) * invArea;
-  let wRow = ((minX - p0x) * (p1y - p0y) - (minY - p0y) * (p1x - p0x)) * invArea;
+  const firstPixel = new Vector2(minX, minY);
+  let uRow = edgeFunction(p1, p2, firstPixel) * invArea;
+  let vRow = edgeFunction(p2, p0, firstPixel) * invArea;
+  let wRow = edgeFunction(p0, p1, firstPixel) * invArea;
 
   // Calculate barycentric coordinate steps
-  const uStepX = (p2y - p1y) * invArea;
-  const uStepY = (p1x - p2x) * invArea;
-  const vStepX = (p0y - p2y) * invArea;
-  const vStepY = (p2x - p0x) * invArea;
-  const wStepX = (p1y - p0y) * invArea;
-  const wStepY = (p0x - p1x) * invArea;
+  const uStepX = (p2.y - p1.y) * invArea;
+  const uStepY = (p1.x - p2.x) * invArea;
+  const vStepX = (p0.y - p2.y) * invArea;
+  const vStepY = (p2.x - p0.x) * invArea;
+  const wStepX = (p1.y - p0.y) * invArea;
+  const wStepY = (p0.x - p1.x) * invArea;
 
-  // Depth is affine in screen space, so step it incrementally like the barycentrics
-  let zRow = v0.z * uRow + v1.z * vRow + v2.z * wRow;
-  const zStepX = v0.z * uStepX + v1.z * vStepX + v2.z * wStepX;
-  const zStepY = v0.z * uStepY + v1.z * vStepY + v2.z * wStepY;
-
-  const fragment = shader.fragment;
+  const { fragment, bc } = shader;
   const writePixel = tonemap ? buffer.setPixelTonemapped : buffer.setPixel;
-  shader.bc = bcClip;
   shader.startTriangle(area * 0.5);
 
-  // Locals so the pixel loop avoids re-reading these fields across fragment() calls
+  // A local so the pixel loop avoids re-reading this field across fragment() calls
   const depthData = depthBuffer.data;
-  const w0 = v0.w;
-  const w1 = v1.w;
-  const w2 = v2.w;
 
   // Loop over pixels in bounding box
   for (let y = minY; y <= maxY; y++) {
@@ -93,15 +66,15 @@ export const triangle = (
     let u = uRow;
     let v = vRow;
     let w = wRow;
-    let z = zRow;
     let index = minX + y * width;
     let insideRow = false;
 
     for (let x = minX; x <= maxX; x++) {
       // Check if pixel is inside triangle
-      if (Math.min(u, v, w) >= 0) {
+      if (u >= 0 && v >= 0 && w >= 0) {
         insideRow = true;
         // Check pixel's depth against z buffer, if pixel is closer, draw it
+        const z = p0.z * u + p1.z * v + p2.z * w;
         if (z < depthData[index]) {
           // Update z buffer with new depth
           depthData[index] = z;
@@ -109,10 +82,10 @@ export const triangle = (
           // Skip if no fragment shader is defined (e.g. depth pass)
           if (fragment) {
             // Get perspective-correct barycentric coordinates
-            const invW = 1 / (w0 * u + w1 * v + w2 * w);
-            bcClip.u = u * invW * w0;
-            bcClip.v = v * invW * w1;
-            bcClip.w = w * invW * w2;
+            const invW = 1 / (p0.w * u + p1.w * v + p2.w * w);
+            bc.u = u * invW * p0.w;
+            bc.v = v * invW * p1.w;
+            bc.w = w * invW * p2.w;
 
             const frag = fragment();
 
@@ -129,13 +102,11 @@ export const triangle = (
       u += uStepX;
       v += vStepX;
       w += wStepX;
-      z += zStepX;
       index++;
     }
     // Step to next row
     uRow += uStepY;
     vRow += vStepY;
     wRow += wStepY;
-    zRow += zStepY;
   }
 };
