@@ -25,8 +25,10 @@ export class GouraudShader extends BaseShader<Uniforms> {
     const model = this.uniforms.model;
     const i = this.vertexId;
 
-    const worldPos = this.uniforms.modelMat.transformPoint(model.vertices[i]);
-    const worldNormal = this.uniforms.normalMat.transformDirection(model.normals[i]).normalize();
+    const modelPos = Vector3.fromArray(model.vertices, i);
+    const modelNormal = Vector3.fromArray(model.normals, i);
+    const worldPos = this.uniforms.modelMat.transformPoint(modelPos);
+    const worldNormal = this.uniforms.normalMat.transformDirection(modelNormal).normalize();
 
     const worldViewDir = this.uniforms.orthographic
       ? this.uniforms.worldViewDir
@@ -41,7 +43,7 @@ export class GouraudShader extends BaseShader<Uniforms> {
     this.v2f(this.vLighting, lighting);
 
     // Return clip-space position.
-    return this.uniforms.mvp.transformPoint4(model.vertices[i]);
+    return this.uniforms.mvp.transformPoint4(modelPos);
   };
 
   fragment = () => {

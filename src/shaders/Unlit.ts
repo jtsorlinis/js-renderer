@@ -1,4 +1,4 @@
-import { Matrix4 } from "../maths";
+import { Vector3, Matrix4 } from "../maths";
 import { hash3 } from "../utils/hash";
 import type { Mesh } from "../utils/mesh";
 import { BaseShader } from "./BaseShader";
@@ -13,7 +13,8 @@ const minColor = 0.25;
 export class UnlitShader extends BaseShader<Uniforms> {
   vertex = () => {
     // Return clip-space position.
-    return this.uniforms.mvp.transformPoint4(this.uniforms.model.vertices[this.vertexId]);
+    const modelPos = Vector3.fromArray(this.uniforms.model.vertices, this.vertexId);
+    return this.uniforms.mvp.transformPoint4(modelPos);
   };
 
   fragment = () => {

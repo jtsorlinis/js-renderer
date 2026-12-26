@@ -2,16 +2,18 @@ import { Vector2, Vector3, Vector4 } from "../maths";
 
 const EPSILON = 0.00000001;
 
+// The numbers of all vectors lie one after another, x, y, z, x, y, z and so on, as in the vertex
+// buffers a GPU reads. Vector3.fromArray(vertices, i) is vertex i.
 export type Mesh = {
-  // One entry per vertex
-  vertices: Vector3[];
-  normals: Vector3[];
-  uvs: Vector2[];
-  tangents: Vector4[];
+  // One vector per vertex
+  vertices: Float64Array;
+  normals: Float64Array;
+  uvs: Float64Array;
+  tangents: Float64Array;
   // Three vertex indices per triangle, so triangles can share vertices
   indices: Uint32Array;
-  // One entry per triangle
-  faceNormals: Vector3[];
+  // One vector per triangle
+  faceNormals: Float64Array;
 };
 
 type MeshSource = {
@@ -118,8 +120,16 @@ const unshareVertices = (source: MeshSource): MeshSource => {
   };
 };
 
-export const getModelRadius = (mesh: Mesh) => {
-  return mesh.vertices.reduce((max, vertex) => Math.max(max, vertex.length()), 0);
+const toVertexBuffer = (vectors: (Vector2 | Vector3 | Vector4)[]) => {
+  return Float64Array.from(vectors.flatMap((vector) => vector.toArray()));
+};
+
+export const getModelRadius = ({ vertices }: Mesh) => {
+  let radius = 0;
+  for (let i = 0; i < vertices.length / 3; i++) {
+    radius = Math.max(radius, Vector3.fromArray(vertices, i).length());
+  }
+  return radius;
 };
 
 export const buildLoadedModel = (source: MeshSource, scale: number): Mesh => {
@@ -135,11 +145,11 @@ export const buildLoadedModel = (source: MeshSource, scale: number): Mesh => {
   const uvs = mesh.uvs ?? vertices.map(() => new Vector2(0, 0));
 
   return {
-    vertices,
-    normals,
-    uvs,
-    tangents: getTangents(vertices, normals, uvs, indices),
+    vertices: toVertexBuffer(vertices),
+    normals: toVertexBuffer(normals),
+    uvs: toVertexBuffer(uvs),
+    tangents: toVertexBuffer(getTangents(vertices, normals, uvs, indices)),
     indices,
-    faceNormals,
+    faceNormals: toVertexBuffer(faceNormals),
   };
 };

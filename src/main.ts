@@ -244,7 +244,7 @@ const renderMesh = (
 
   // Vertex stage: shade every vertex once, and convert its position to pixels of targetBuffer.
   // Triangles that share a vertex share the result.
-  activeShader.shadeVertices(model.vertices.length, targetBuffer);
+  activeShader.shadeVertices(model.vertices.length / 3, targetBuffer);
 
   const triangleCount = indices.length / 3;
   for (let t = 0; t < triangleCount; t++) {

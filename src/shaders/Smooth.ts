@@ -27,15 +27,17 @@ export class SmoothShader extends BaseShader<Uniforms> {
     // Read source mesh data.
     const model = this.uniforms.model;
     const i = this.vertexId;
-    const worldPos = this.uniforms.modelMat.transformPoint(model.vertices[i]);
-    const worldNormal = this.uniforms.normalMat.transformDirection(model.normals[i]).normalize();
+    const modelPos = Vector3.fromArray(model.vertices, i);
+    const modelNormal = Vector3.fromArray(model.normals, i);
+    const worldPos = this.uniforms.modelMat.transformPoint(modelPos);
+    const worldNormal = this.uniforms.normalMat.transformDirection(modelNormal).normalize();
 
     // Emit varyings.
     this.v2f(this.vWorldNormal, worldNormal);
     this.v2f(this.vWorldPos, worldPos);
 
     // Return clip-space position.
-    return this.uniforms.mvp.transformPoint4(model.vertices[i]);
+    return this.uniforms.mvp.transformPoint4(modelPos);
   };
 
   fragment = () => {

@@ -41,10 +41,11 @@ const configure = (message: ConfigureMessage) => {
   const { width, height, shadowMapSize } = message;
   scene = deserializeScene(message.scene);
   ({ bands, nextBand, pixels, background, backgroundTonemapped } = message);
+  // Band targets are as wide as the frame
+  if (width !== frameWidth) targets = new Map();
   frameWidth = width;
   frameHeight = height;
   rowBytes = width * 4;
-  targets = new Map();
   shadowMap = new DepthTexture(shadowMapSize, shadowMapSize);
   shadowMap.data = message.shadowMap;
 };
@@ -126,8 +127,8 @@ const render = (message: RenderMessage) => {
   const { model, material, iblData, lightDir, viewDir } = scene;
   const mvp = toMatrix(message.matrices.mvp);
 
-  const vertexCount = model.vertices.length;
-  if (shadedIn.length !== vertexCount) {
+  const vertexCount = model.vertices.length / 3;
+  if (shadedIn.length < vertexCount) {
     shadedIn = new Int32Array(vertexCount);
   }
 
