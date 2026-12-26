@@ -1,4 +1,4 @@
-import { saturate, Vector3, Vector4 } from "../maths";
+import { roundPositive, saturate, Vector3 } from "../maths";
 
 const linearToSrgb = (value: number) => {
   const clamped = Math.max(0, value);
@@ -17,9 +17,7 @@ for (let i = 0; i < SRGB8_LUT_SIZE; i += 1) {
 }
 
 const linearToSrgb8 = (value: number) => {
-  const clamped = saturate(value);
-  const index = (clamped * SRGB8_LUT_MAX_INDEX + 0.5) | 0;
-  return srgb8Lut[index];
+  return srgb8Lut[roundPositive(saturate(value) * SRGB8_LUT_MAX_INDEX)];
 };
 
 const tonemapAces = (val: number) =>
@@ -95,24 +93,5 @@ export class Framebuffer {
 
   copyFrom = (src: Framebuffer) => {
     this.data.set(src.data);
-  };
-
-  viewportTransform = (v: Vector4) => {
-    const x = (v.x + 1) * (this.width * 0.5);
-    const y = (-v.y + 1) * (this.height * 0.5);
-    return new Vector4(x, y, v.z, v.w);
-  };
-
-  snapToPixelGrid = (v: Vector4) => {
-    const halfWidth = this.width * 0.5;
-    const halfHeight = this.height * 0.5;
-    const screenX = (v.x + 1) * halfWidth;
-    const screenY = (-v.y + 1) * halfHeight;
-    const snappedX = Math.round(screenX);
-    const snappedY = Math.round(screenY);
-
-    v.x = snappedX / halfWidth - 1;
-    v.y = 1 - snappedY / halfHeight;
-    return v;
   };
 }

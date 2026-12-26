@@ -572,34 +572,17 @@ const getTextureSourceIndex = (gltf: Gltf, textureIndex: number | undefined) => 
   return texture.extensions?.EXT_texture_webp?.source ?? texture.source;
 };
 
-const sampleTextureChannel = (
-  texture: Texture,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  channel: 0 | 1 | 2,
-) => {
-  const sourceX = Math.min(texture.width - 1, Math.floor(((x + 0.5) / width) * texture.width));
-  const sourceY = Math.min(texture.height - 1, Math.floor(((y + 0.5) / height) * texture.height));
-  return texture.data[(sourceX + sourceY * texture.width) * 3 + channel];
-};
-
+// Occlusion, roughness and metallic go in red, green and blue. glTF already keeps roughness in
+// green and metallic in blue, so only the red is missing.
 const packOrmTexture = (occlusionTexture: Texture, metallicRoughnessTexture: Texture) => {
   const width = Math.max(occlusionTexture.width, metallicRoughnessTexture.width);
   const height = Math.max(occlusionTexture.height, metallicRoughnessTexture.height);
-  const data = new Float32Array(width * height * 3);
-
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const index = (x + y * width) * 3;
-      data[index] = sampleTextureChannel(occlusionTexture, x, y, width, height, 0);
-      data[index + 1] = sampleTextureChannel(metallicRoughnessTexture, x, y, width, height, 1);
-      data[index + 2] = sampleTextureChannel(metallicRoughnessTexture, x, y, width, height, 2);
-    }
+  const occlusion = occlusionTexture.resize(width, height);
+  const orm = metallicRoughnessTexture.resize(width, height);
+  for (let i = 0; i < orm.data.length; i += 3) {
+    orm.data[i] = occlusion.data[i];
   }
-
-  return new Texture(data, width, height);
+  return orm;
 };
 
 const applyBaseColorFactor = (texture: Texture, factor: Vector3) => {
@@ -660,17 +643,20 @@ export const loadGlbAsset = async (url: string, scale = 1) => {
     ormTexturePromise,
   ]);
 
+  // Shaders read a material's textures together, so they all get the size of the largest one
+  const width = Math.max(colorTexture.width, normalTexture.width, ormTexture.width);
+  const height = Math.max(colorTexture.height, normalTexture.height, ormTexture.height);
+
   return {
     mesh: converted.mesh,
     material: {
-      colorTexture: applyBaseColorFactor(
-        colorTexture,
-        converted.pbrMaterial.baseColorFactor,
-      ).buildMipmaps(),
-      normalTexture: normalTexture.buildMipmaps(),
+      colorTexture: applyBaseColorFactor(colorTexture, converted.pbrMaterial.baseColorFactor)
+        .resize(width, height)
+        .buildMipmaps(),
+      normalTexture: normalTexture.resize(width, height).buildMipmaps(),
       metallicFactor: converted.pbrMaterial.metallicFactor,
       occlusionStrength: converted.pbrMaterial.occlusionStrength,
-      ormTexture: ormTexture.buildMipmaps(),
+      ormTexture: ormTexture.resize(width, height).buildMipmaps(),
       roughnessFactor: converted.pbrMaterial.roughnessFactor,
     },
   };

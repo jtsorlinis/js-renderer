@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 
 import { DepthTexture, Framebuffer, edgeFunction, line, triangle } from "../drawing";
-import { Matrix4, Vector3, Vector4 } from "../maths";
+import { Matrix4, Vector3 } from "../maths";
 import type { RenderMode } from "../renderSettings";
 import { createShaders } from "../shaders";
 import { BaseShader } from "../shaders/BaseShader";
@@ -60,31 +60,13 @@ const targetFor = (band: Band) => {
   return target;
 };
 
-const triVerts = [new Vector4(), new Vector4(), new Vector4()];
 // The pass that last shaded each vertex. A pass is one shader drawing one band, and it shades only
 // the vertices its triangles use.
 let shadedIn = new Int32Array(0);
 let pass = 0;
-const bandVerts = [new Vector4(), new Vector4(), new Vector4()];
 
-// Framebuffer.snapToPixelGrid() for the full frame, as a band's framebuffer only knows its
-// own height
-const snapToPixelGrid = (v: Vector4) => {
-  const halfWidth = frameWidth * 0.5;
-  const halfHeight = frameHeight * 0.5;
-  const screenX = (v.x + 1) * halfWidth;
-  const screenY = (-v.y + 1) * halfHeight;
-  const snappedX = Math.round(screenX);
-  const snappedY = Math.round(screenY);
-
-  v.x = snappedX / halfWidth - 1;
-  v.y = 1 - snappedY / halfHeight;
-  return v;
-};
-
-// Like main.ts renderMesh(), for one band. The band's framebuffer is its own little viewport, so
-// y is remapped after the perspective divide to make the band fill NDC [-1, 1]. x is unchanged as
-// bands are full width.
+// Like main.ts renderMesh(), for one band. The band has a framebuffer of its own, so vertices are
+// moved up until the band starts at row 0. x is unchanged as bands are full width.
 const renderBand = (
   activeShader: BaseShader,
   band: Band,
@@ -95,9 +77,8 @@ const renderBand = (
   snapVertices: boolean = false,
   pixelFn = frameBuffer.setPixel,
 ) => {
-  const halfHeight = frameHeight * 0.5;
-  const ndcScale = 2 / band.height;
-
+  const viewport = { width: frameWidth, height: frameHeight };
+  const positions = activeShader.position.data;
   const { indices } = scene.model;
   pass++;
 
@@ -108,44 +89,27 @@ const renderBand = (
       const vertexId = indices[i + j];
       if (shadedIn[vertexId] !== pass) {
         shadedIn[vertexId] = pass;
-        activeShader.shadeVertex(vertexId);
+        activeShader.shadeVertex(vertexId, viewport, snapVertices);
+        positions[vertexId * 4 + 1] -= band.y;
       }
     }
-    activeShader.assembleTriangle(triangleId, indices, triVerts);
-    if (snapVertices) {
-      snapToPixelGrid(triVerts[0]);
-      snapToPixelGrid(triVerts[1]);
-      snapToPixelGrid(triVerts[2]);
-    }
+    activeShader.assembleTriangle(triangleId, indices);
 
-    if (renderMode === "depthWireframe") {
-      if (edgeFunction(triVerts[0], triVerts[1], triVerts[2]) <= 0) continue;
-    }
-
-    for (let j = 0; j < 3; j++) {
-      const v = triVerts[j];
-      const bandVert = bandVerts[j];
-      // Pixel y in the full frame, as triangle() would compute it
-      let y = (1 - v.y) * halfHeight;
-      if (renderMode !== "filled") {
-        // line() truncates endpoints toward zero, which rounds rows above the band (negative
-        // here) the wrong way. Use the middle of the row the full-frame line would start on.
-        const row = ~~y;
-        y = row < band.y ? row - 0.5 : row + 0.5;
+    if (renderMode !== "filled") {
+      const p0 = activeShader.vertexPosition(activeShader.v0);
+      const p1 = activeShader.vertexPosition(activeShader.v1);
+      const p2 = activeShader.vertexPosition(activeShader.v2);
+      if (renderMode === "depthWireframe") {
+        if (edgeFunction(p0, p1, p2) <= 0) continue;
       }
-      bandVert.x = v.x;
-      bandVert.y = 1 - (y - band.y) * ndcScale;
-      bandVert.z = v.z;
-      bandVert.w = v.w;
+
+      line(p0, p1, frameBuffer, depthBuffer);
+      line(p1, p2, frameBuffer, depthBuffer);
+      line(p2, p0, frameBuffer, depthBuffer);
+      continue;
     }
 
-    if (renderMode === "filled") {
-      triangle(bandVerts, activeShader, frameBuffer, depthBuffer, perspectiveCorrect, pixelFn);
-    } else {
-      line(bandVerts[0], bandVerts[1], frameBuffer, depthBuffer);
-      line(bandVerts[1], bandVerts[2], frameBuffer, depthBuffer);
-      line(bandVerts[2], bandVerts[0], frameBuffer, depthBuffer);
-    }
+    triangle(activeShader, frameBuffer, depthBuffer, perspectiveCorrect, pixelFn);
   }
 };
 
@@ -162,7 +126,7 @@ const render = (message: RenderMessage) => {
 
   // 1) Same uniforms as main.ts draw(), using the transforms the main thread built. The main
   // thread has already rendered this frame's shadow map into the shared one.
-  const { model, material, iblData, envYaw, lightDir } = scene;
+  const { model, material, iblData, lightDir } = scene;
   const mvp = toMatrix(message.matrices.mvp);
 
   const vertexCount = model.vertices.length;
@@ -179,7 +143,6 @@ const render = (message: RenderMessage) => {
     mvp,
     normalMat: toMatrix(message.matrices.normalMat),
     worldLightDir: lightDir,
-    envYaw,
     worldCamPos: new Vector3(...message.camPos),
     material,
     iblData,

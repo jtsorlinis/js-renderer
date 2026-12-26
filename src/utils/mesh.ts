@@ -76,8 +76,8 @@ const getTangents = (
   uvs: Vector2[],
   indices: Uint32Array,
 ) => {
-  const tangentSums = vertices.map(() => new Vector3());
-  const bitangentSums = vertices.map(() => new Vector3());
+  const tangentSums = vertices.map(() => new Vector3(0, 0, 0));
+  const bitangentSums = vertices.map(() => new Vector3(0, 0, 0));
 
   for (let i = 0; i < indices.length; i += 3) {
     const i0 = indices[i];

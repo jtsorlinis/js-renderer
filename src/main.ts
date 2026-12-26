@@ -1,11 +1,11 @@
 import "./style.css";
-import { Matrix4, Vector3, Vector4 } from "./maths";
+import { Matrix4, Vector3 } from "./maths";
 import { DepthTexture, Framebuffer, edgeFunction, line, triangle } from "./drawing";
 import { getModelRadius } from "./utils/mesh";
 import { ensureModelUrlOption, type ModelOption } from "./utils/modelLoader";
 import {
+  alignSunWithLight,
   buildEnvironmentIbl,
-  estimateEnvironmentYaw,
   rebuildEnvironmentBackdrop,
 } from "./shaders/shaderHelpers";
 import { createShaders } from "./shaders";
@@ -154,10 +154,9 @@ const camPos = new Vector3(0, 0, INITIAL_CAMERA_Z);
 
 // Derived scene data
 const cameraLookDir = Vector3.Forward;
-const envYaw = estimateEnvironmentYaw(hdrEnvironment, lightDir);
-const iblData = buildEnvironmentIbl(hdrEnvironment);
+const iblData = buildEnvironmentIbl(alignSunWithLight(hdrEnvironment, lightDir));
 const rebuildBackdrop = () => {
-  rebuildEnvironmentBackdrop(bgBuffer, iblData, RENDER_ASPECT_RATIO, FOV, envYaw);
+  rebuildEnvironmentBackdrop(bgBuffer, iblData, RENDER_ASPECT_RATIO, FOV);
 };
 rebuildBackdrop();
 
@@ -172,7 +171,6 @@ const modelScale = Vector3.One.scaleInPlace(1.15);
 
 const shaders = createShaders();
 
-const triVerts = [new Vector4(), new Vector4(), new Vector4()];
 let activeRenderSettings = DEFAULT_RENDER_SELECTION;
 
 const updateModelStats = () => {
@@ -259,32 +257,31 @@ const renderMesh = (
 ) => {
   const { indices } = model;
 
-  // Vertex stage: shade every vertex once. Triangles that share a vertex share the result.
-  activeShader.shadeVertices(model.vertices.length);
+  // Vertex stage: shade every vertex once, and convert its position to pixels of targetBuffer.
+  // Triangles that share a vertex share the result.
+  activeShader.shadeVertices(model.vertices.length, targetBuffer, snapVertices);
 
   const triangleCount = indices.length / 3;
   for (let t = 0; t < triangleCount; t++) {
-    // Primitive assembly: gather the triangle's three shaded vertices.
-    activeShader.assembleTriangle(t, indices, triVerts);
-    if (snapVertices) {
-      targetBuffer.snapToPixelGrid(triVerts[0]);
-      targetBuffer.snapToPixelGrid(triVerts[1]);
-      targetBuffer.snapToPixelGrid(triVerts[2]);
-    }
+    // Primitive assembly: pick out the triangle's three shaded vertices.
+    activeShader.assembleTriangle(t, indices);
 
     if (renderMode !== "filled") {
+      const p0 = activeShader.vertexPosition(activeShader.v0);
+      const p1 = activeShader.vertexPosition(activeShader.v1);
+      const p2 = activeShader.vertexPosition(activeShader.v2);
       if (renderMode === "depthWireframe") {
-        if (edgeFunction(triVerts[0], triVerts[1], triVerts[2]) <= 0) continue;
+        if (edgeFunction(p0, p1, p2) <= 0) continue;
       }
 
-      line(triVerts[0], triVerts[1], targetBuffer, depthBuffer);
-      line(triVerts[1], triVerts[2], targetBuffer, depthBuffer);
-      line(triVerts[2], triVerts[0], targetBuffer, depthBuffer);
+      line(p0, p1, targetBuffer, depthBuffer);
+      line(p1, p2, targetBuffer, depthBuffer);
+      line(p2, p0, targetBuffer, depthBuffer);
       continue;
     }
 
     // Rasterization + fragment stage.
-    triangle(triVerts, activeShader, targetBuffer, depthBuffer, perspectiveCorrect, pixelFn);
+    triangle(activeShader, targetBuffer, depthBuffer, perspectiveCorrect, pixelFn);
   }
 };
 
@@ -342,7 +339,6 @@ const draw = (dt: number) => {
     mvp,
     normalMat,
     worldLightDir: lightDir,
-    envYaw,
     worldCamPos: camPos,
     material,
     iblData,
@@ -393,7 +389,6 @@ const drawWithWorkers = async (renderer: TiledWorkerRenderer, dt: number) => {
     model,
     material,
     iblData,
-    envYaw,
     lightDir,
     camPos,
     transforms: buildTransforms(),

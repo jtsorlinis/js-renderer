@@ -1,5 +1,5 @@
-import { DepthTexture, Framebuffer, edgeEpsilon, triangle } from "../drawing";
-import { Matrix4, Vector3, Vector4 } from "../maths";
+import { DepthTexture, edgeFunction, Framebuffer, triangle } from "../drawing";
+import { Matrix4, Vector3 } from "../maths";
 import type { Material } from "../materials/Material";
 import type { RenderSelection } from "../renderSettings";
 import { DepthShader } from "../shaders/Depth";
@@ -42,7 +42,6 @@ export interface TiledFrame {
   model: Mesh;
   material: Material;
   iblData: IblData;
-  envYaw: { sin: number; cos: number };
   lightDir: Vector3;
   camPos: Vector3;
   transforms: FrameTransforms;
@@ -63,7 +62,6 @@ export class TiledWorkerRenderer {
   private rowBand = new Uint16Array(0);
   private configured?: { model: Mesh; material: Material; frameBuffer: Framebuffer };
   private depthShader = new DepthShader();
-  private triVerts = [new Vector4(), new Vector4(), new Vector4()];
   // Shared with every worker: they take bands using nextBand, read each band's triangles and the
   // shadow map, and write their bands into pixels
   private nextBand = new Int32Array(new SharedArrayBuffer(4));
@@ -109,13 +107,7 @@ export class TiledWorkerRenderer {
 
     // Posting shared memory hands every worker the same buffers instead of a copy each
     const scene = shareMemory(
-      serializeScene(
-        frame.model,
-        frame.material,
-        frame.iblData,
-        frame.envYaw,
-        frame.lightDir,
-      ),
+      serializeScene(frame.model, frame.material, frame.iblData, frame.lightDir),
     );
     const background = shareMemory(frame.background.data);
 
@@ -196,65 +188,45 @@ export class TiledWorkerRenderer {
   // Lists the triangles that land in each band, packed band by band into shared memory
   private binTriangles(model: Mesh, mvp: Matrix4, buffer: Framebuffer, settings: RenderSelection) {
     const { width, height } = buffer;
-    const filled = (settings.renderMode ?? "filled") === "filled";
-    const cullBackfaces = settings.renderMode !== "wireframe";
+    const { renderMode = "filled", snapVertices } = settings;
+    const filled = renderMode === "filled";
+    const cullBackfaces = renderMode !== "wireframe";
     const roundMin = filled ? Math.ceil : Math.floor;
-    const minEpsilon = filled ? edgeEpsilon : 0;
     const bins = this.bands.map(() => [] as number[]);
-    const halfWidth = width * 0.5;
-    const halfHeight = height * 0.5;
 
     // The depth shader only works out positions, which is all binning needs
     const shader = this.depthShader;
     shader.uniforms = { model, clipMat: mvp };
-    shader.shadeVertices(model.vertices.length);
+    shader.shadeVertices(model.vertices.length, buffer, snapVertices);
     const { indices } = model;
-    const { triVerts } = this;
-    const [v0, v1, v2] = triVerts;
 
     const triangleCount = indices.length / 3;
     for (let t = 0; t < triangleCount; t++) {
-      shader.assembleTriangle(t, indices, triVerts);
-      // Bin where the workers will draw it
-      if (settings.snapVertices) {
-        buffer.snapToPixelGrid(v0);
-        buffer.snapToPixelGrid(v1);
-        buffer.snapToPixelGrid(v2);
-      }
+      const p0 = shader.vertexPosition(indices[t * 3]);
+      const p1 = shader.vertexPosition(indices[t * 3 + 1]);
+      const p2 = shader.vertexPosition(indices[t * 3 + 2]);
 
-      // triangle() skips these, but line() clips each edge on its own, so in the line modes a
-      // triangle crossing the near plane can still have edges to draw
       if (filled) {
-        if (v0.z < 0 || v1.z < 0 || v2.z < 0) continue;
-        if (v0.z > 1 || v1.z > 1 || v2.z > 1) continue;
+        if (p0.z < 0 || p1.z < 0 || p2.z < 0) continue;
+        if (p0.z > 1 || p1.z > 1 || p2.z > 1) continue;
       }
-
-      const p0x = (v0.x + 1) * halfWidth;
-      const p0y = (-v0.y + 1) * halfHeight;
-      const p1x = (v1.x + 1) * halfWidth;
-      const p1y = (-v1.y + 1) * halfHeight;
-      const p2x = (v2.x + 1) * halfWidth;
-      const p2y = (-v2.y + 1) * halfHeight;
 
       if (
-        (p0x < 0 && p1x < 0 && p2x < 0) ||
-        (p0x > width && p1x > width && p2x > width) ||
-        (p0y < 0 && p1y < 0 && p2y < 0) ||
-        (p0y > height && p1y > height && p2y > height)
+        (p0.x < 0 && p1.x < 0 && p2.x < 0) ||
+        (p0.x > width && p1.x > width && p2.x > width) ||
+        (p0.y < 0 && p1.y < 0 && p2.y < 0) ||
+        (p0.y > height && p1.y > height && p2.y > height)
       ) {
         continue;
       }
 
-      if (cullBackfaces) {
-        const area = (p2x - p0x) * (p1y - p0y) - (p2y - p0y) * (p1x - p0x);
-        if (area <= 0) continue;
-      }
+      if (cullBackfaces && edgeFunction(p0, p1, p2) <= 0) continue;
 
-      // Same bounding box triangle() computes. line() truncates, so wireframes round down.
-      const minX = roundMin(Math.max(0, Math.min(p0x, p1x, p2x) + minEpsilon));
-      const minY = roundMin(Math.max(0, Math.min(p0y, p1y, p2y) + minEpsilon));
-      const maxX = ~~Math.min(width - 1, Math.max(p0x, p1x, p2x));
-      const maxY = ~~Math.min(height - 1, Math.max(p0y, p1y, p2y));
+      // Same bounding box triangle() computes. line() rounds down, so wireframes do too.
+      const minX = roundMin(Math.max(0, Math.min(p0.x, p1.x, p2.x)));
+      const minY = roundMin(Math.max(0, Math.min(p0.y, p1.y, p2.y)));
+      const maxX = ~~Math.min(width - 1, Math.max(p0.x, p1.x, p2.x));
+      const maxY = ~~Math.min(height - 1, Math.max(p0.y, p1.y, p2.y));
       if (minX > maxX || minY > maxY) continue;
 
       for (let band = this.rowBand[minY]; band <= this.rowBand[maxY]; band++) {
@@ -278,16 +250,16 @@ export class TiledWorkerRenderer {
 
   // Same as the shadow pass in main.ts draw()
   private renderShadowMap(model: Mesh, clipMat: Matrix4) {
-    const { shadowMap, shadowBuffer, triVerts } = this;
+    const { shadowMap, shadowBuffer } = this;
     const { indices } = model;
     const shader = this.depthShader;
     shadowMap.clear(1000);
     shader.uniforms = { model, clipMat };
-    shader.shadeVertices(model.vertices.length);
+    shader.shadeVertices(model.vertices.length, shadowMap);
     const triangleCount = indices.length / 3;
     for (let t = 0; t < triangleCount; t++) {
-      shader.assembleTriangle(t, indices, triVerts);
-      triangle(triVerts, shader, shadowBuffer, shadowMap);
+      shader.assembleTriangle(t, indices);
+      triangle(shader, shadowBuffer, shadowMap);
     }
   }
 }

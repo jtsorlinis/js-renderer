@@ -55,11 +55,12 @@ export class GouraudShader extends BaseShader<Uniforms> {
   fragment = () => {
     let baseColor = new Vector3(0.75, 0.75, 0.75);
     if (!this.uniforms.disableTexture) {
-      const uv = this.interpolateVec2(this.vUv);
+      // Both read the full texture, which is mipmap level 0
+      const { colorTexture } = this.uniforms.material;
       baseColor =
         this.uniforms.textureFiltering === "bilinear"
-          ? this.sampleFiltered(this.uniforms.material.colorTexture, uv)
-          : this.sample(this.uniforms.material.colorTexture, uv);
+          ? this.sampleFiltered(colorTexture, this.vUv, 0)
+          : this.sampleNearest(colorTexture, this.vUv);
     }
 
     const lighting = this.interpolateVec4(this.vLighting);
