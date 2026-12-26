@@ -29,6 +29,15 @@ export class Vector3 {
     this.z = z;
   }
 
+  // Reads one of the vectors that lie one after another in a flat array
+  static fromArray(data: Float64Array, index: number) {
+    return new Vector3(data[index * 3], data[index * 3 + 1], data[index * 3 + 2]);
+  }
+
+  public toArray() {
+    return [this.x, this.y, this.z];
+  }
+
   public extend(w: number) {
     return new Vector4(this.x, this.y, this.z, w);
   }

@@ -7,7 +7,7 @@ import type { IblData } from "../shaders/shaderHelpers";
 import type { Mesh } from "../utils/mesh";
 import {
   serializeScene,
-  shareMemory,
+  SharedMemory,
   toTuple,
   type Band,
   type ConfigureMessage,
@@ -62,6 +62,7 @@ export class TiledWorkerRenderer {
   private rowBand = new Uint16Array(0);
   private configured?: { model: Mesh; material: Material; frameBuffer: Framebuffer };
   private depthShader = new DepthShader();
+  private sharedMemory = new SharedMemory();
   // Shared with every worker: they take bands using nextBand, read each band's triangles and the
   // shadow map, and write their bands into pixels
   private nextBand = new Int32Array(new SharedArrayBuffer(4));
@@ -97,19 +98,22 @@ export class TiledWorkerRenderer {
       this.rowBand.fill(band, y, nextY);
     }
 
+    const { sharedMemory } = this;
     const { shadowMapSize } = frame;
-    this.pixels = new Uint8ClampedArray(new SharedArrayBuffer(width * height * 4));
-    // Start from the frame on screen, so the vector fade carries on from it
-    this.pixels.set(frame.frameBuffer.data);
-    this.shadowMap = new DepthTexture(shadowMapSize, shadowMapSize);
-    this.shadowMap.data = shareMemory(this.shadowMap.data);
-    this.shadowBuffer = new Framebuffer(shadowMapSize, shadowMapSize);
+    if (this.shadowMap.width !== shadowMapSize) {
+      this.shadowMap = new DepthTexture(shadowMapSize, shadowMapSize);
+      this.shadowMap.data = sharedMemory.share("shadowMap", this.shadowMap.data);
+      this.shadowBuffer = new Framebuffer(shadowMapSize, shadowMapSize);
+    }
+    // The vector fade starts from these pixels. Copying the new, blank frame into them wipes the
+    // last preset's picture.
+    this.pixels = sharedMemory.share("pixels", frame.frameBuffer.data);
 
-    // Posting shared memory hands every worker the same buffers instead of a copy each
-    const scene = shareMemory(
+    const scene = sharedMemory.share(
+      "scene",
       serializeScene(frame.model, frame.material, frame.iblData, frame.lightDir),
     );
-    const background = shareMemory(frame.background.data);
+    const background = sharedMemory.share("background", frame.background.data);
 
     const message: ConfigureMessage = {
       type: "configure",
@@ -197,7 +201,7 @@ export class TiledWorkerRenderer {
     // The depth shader only works out positions, which is all binning needs
     const shader = this.depthShader;
     shader.uniforms = { model, clipMat: mvp };
-    shader.shadeVertices(model.vertices.length, buffer, snapVertices);
+    shader.shadeVertices(model.vertices.length / 3, buffer, snapVertices);
     const { indices } = model;
 
     const triangleCount = indices.length / 3;
@@ -257,7 +261,7 @@ export class TiledWorkerRenderer {
     const shader = this.depthShader;
     shadowMap.clear(1000);
     shader.uniforms = { model, clipMat };
-    shader.shadeVertices(model.vertices.length, shadowMap);
+    shader.shadeVertices(model.vertices.length / 3, shadowMap);
     const triangleCount = indices.length / 3;
     for (let t = 0; t < triangleCount; t++) {
       shader.assembleTriangle(t, indices);

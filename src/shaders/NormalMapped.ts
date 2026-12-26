@@ -32,13 +32,15 @@ export class NormalMappedShader extends BaseShader<Uniforms> {
     // Read the source vertex attributes from the active mesh.
     const model = this.uniforms.model;
     const i = this.vertexId;
-    const modelPos = model.vertices[i];
+    const modelPos = Vector3.fromArray(model.vertices, i);
+    const modelNormal = Vector3.fromArray(model.normals, i);
+    const modelTangent = Vector4.fromArray(model.tangents, i);
     const worldPos = this.uniforms.modelMat.transformPoint(modelPos);
-    const worldNormal = this.uniforms.normalMat.transformDirection(model.normals[i]).normalize();
-    const worldTangent = this.uniforms.modelMat.transformDirection4(model.tangents[i]).normalize3();
+    const worldNormal = this.uniforms.normalMat.transformDirection(modelNormal).normalize();
+    const worldTangent = this.uniforms.modelMat.transformDirection4(modelTangent).normalize3();
 
     // Emit varyings for interpolation across the triangle.
-    this.v2f(this.vUV, model.uvs[i]);
+    this.v2f(this.vUV, Vector2.fromArray(model.uvs, i));
     this.v2f(this.vWorldNormal, worldNormal);
     this.v2f(this.vWorldTangent, worldTangent);
     this.v2f(this.vWorldPos, worldPos);

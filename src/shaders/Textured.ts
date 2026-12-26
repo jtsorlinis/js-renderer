@@ -28,14 +28,15 @@ export class TexturedShader extends BaseShader<Uniforms> {
     // Load source vertex data.
     const model = this.uniforms.model;
     const i = this.vertexId;
-    const modelPos = model.vertices[i];
+    const modelPos = Vector3.fromArray(model.vertices, i);
+    const modelNormal = Vector3.fromArray(model.normals, i);
     const worldPos = this.uniforms.modelMat.transformPoint(modelPos);
-    const worldNormal = this.uniforms.normalMat.transformDirection(model.normals[i]).normalize();
+    const worldNormal = this.uniforms.normalMat.transformDirection(modelNormal).normalize();
 
     // Emit per-vertex values to be interpolated over the triangle.
     this.v2f(this.vWorldNormal, worldNormal);
     this.v2f(this.vWorldPos, worldPos);
-    this.v2f(this.vUV, model.uvs[i]);
+    this.v2f(this.vUV, Vector2.fromArray(model.uvs, i));
 
     // Return clip-space position.
     return this.uniforms.mvp.transformPoint4(modelPos);

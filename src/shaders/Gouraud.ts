@@ -29,11 +29,13 @@ export class GouraudShader extends BaseShader<Uniforms> {
     const model = this.uniforms.model;
     const i = this.vertexId;
 
-    const worldNormal = this.uniforms.normalMat.transformDirection(model.normals[i]).normalize();
+    const modelPos = Vector3.fromArray(model.vertices, i);
+    const modelNormal = Vector3.fromArray(model.normals, i);
+    const worldNormal = this.uniforms.normalMat.transformDirection(modelNormal).normalize();
 
     let spec = 0;
     if (this.uniforms.useSpecular) {
-      const worldPos = this.uniforms.modelMat.transformPoint(model.vertices[i]);
+      const worldPos = this.uniforms.modelMat.transformPoint(modelPos);
       const worldViewDir = this.uniforms.worldCamPos.subtract(worldPos).normalize();
       const halfwayDir = worldViewDir.add(this.uniforms.worldLightDir).normalize();
       spec = intPow(Math.max(worldNormal.dot(halfwayDir), 0), shininess);
@@ -45,11 +47,11 @@ export class GouraudShader extends BaseShader<Uniforms> {
 
     this.v2f(this.vLighting, lighting);
     if (!this.uniforms.disableTexture) {
-      this.v2f(this.vUv, model.uvs[i]);
+      this.v2f(this.vUv, Vector2.fromArray(model.uvs, i));
     }
 
     // Return clip-space position.
-    return this.uniforms.mvp.transformPoint4(model.vertices[i]);
+    return this.uniforms.mvp.transformPoint4(modelPos);
   };
 
   fragment = () => {

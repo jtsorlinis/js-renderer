@@ -55,6 +55,6 @@ The files:
 
 - `src/workers/TiledWorkerRenderer.ts`: main thread. Splits the frame into bands, bins triangles, renders the shadow pass and starts the workers.
 - `src/workers/renderWorker.ts`: draws bands until none are left.
-- `src/workers/renderProtocol.ts`: the messages between them. The scene is packed into typed arrays in shared memory, so every worker reads the same copy.
+- `src/workers/renderProtocol.ts`: the messages between them. The scene is copied into shared memory, so every worker reads the same copy, and the next model reuses that memory.
 
 Sharing memory between workers needs `SharedArrayBuffer`, which browsers only allow on cross-origin isolated pages (served with `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` headers). `npm run dev` and `npm run preview` send these headers (see `vite.config.js`). GitHub Pages can't set headers, so the deployed site uses [coi-serviceworker](https://github.com/gzuidhof/coi-serviceworker) (`public/coi-serviceworker.js`), a small service worker that adds them. On a first visit it installs itself and reloads the page once. Where cross-origin isolation isn't available, frames are rendered single-threaded instead.

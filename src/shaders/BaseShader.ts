@@ -14,6 +14,9 @@ export type Varying<C extends VectorClass = VectorClass> = {
   data: Float64Array;
 };
 
+// The arrays behind the varyings. Shaders draw one at a time, so they all write to the same ones.
+const varyingData: Float64Array[] = [];
+
 export abstract class BaseShader<TUniforms = unknown> {
   declare uniforms: TUniforms;
 
@@ -62,10 +65,12 @@ export abstract class BaseShader<TUniforms = unknown> {
 
   // Makes room for every vertex's varyings
   resize = (vertexCount: number) => {
-    if (this.position.data.length === vertexCount * 4) return;
-    for (const varying of this.varyings) {
-      varying.data = new Float64Array(vertexCount * varying.size);
-    }
+    this.varyings.forEach((varying, i) => {
+      if (!varyingData[i] || varyingData[i].length < vertexCount * 4) {
+        varyingData[i] = new Float64Array(vertexCount * 4);
+      }
+      varying.data = varyingData[i];
+    });
   };
 
   shadeVertex = (vertexId: number, viewport: Viewport, snapVertices = false) => {

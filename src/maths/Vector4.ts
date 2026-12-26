@@ -18,6 +18,16 @@ export class Vector4 {
     this.w = w;
   }
 
+  // Reads one of the vectors that lie one after another in a flat array
+  static fromArray(data: Float64Array, index: number) {
+    const offset = index * 4;
+    return new Vector4(data[offset], data[offset + 1], data[offset + 2], data[offset + 3]);
+  }
+
+  public toArray() {
+    return [this.x, this.y, this.z, this.w];
+  }
+
   get xyz() {
     return new Vector3(this.x, this.y, this.z);
   }

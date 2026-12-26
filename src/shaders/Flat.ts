@@ -15,14 +15,14 @@ const baseColor = Vector3.One.scale(0.5);
 export class FlatShader extends BaseShader<Uniforms> {
   vertex = () => {
     // Return clip-space position.
-    return this.uniforms.mvp.transformPoint4(this.uniforms.model.vertices[this.vertexId]);
+    const modelPos = Vector3.fromArray(this.uniforms.model.vertices, this.vertexId);
+    return this.uniforms.mvp.transformPoint4(modelPos);
   };
 
   fragment = () => {
     // Flat shading lights every pixel of a triangle with its face normal.
-    const worldNormal = this.uniforms.normalMat
-      .transformDirection(this.uniforms.model.faceNormals[this.triangleId])
-      .normalize();
+    const faceNormal = Vector3.fromArray(this.uniforms.model.faceNormals, this.triangleId);
+    const worldNormal = this.uniforms.normalMat.transformDirection(faceNormal).normalize();
     const diffuse = Math.max(worldNormal.dot(this.uniforms.worldLightDir), 0);
     const lighting = diffuse + ambient;
     return baseColor.scale(lighting);
