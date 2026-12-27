@@ -1,6 +1,7 @@
-import { Vector3, Matrix4, intPow } from "../maths";
+import { Vector3, Matrix4 } from "../maths";
 import type { Mesh } from "../utils/mesh";
 import { BaseShader } from "./BaseShader";
+import { blinnPhongHighlight } from "./shaderHelpers";
 
 export interface Uniforms {
   model: Mesh;
@@ -13,8 +14,6 @@ export interface Uniforms {
   worldViewDir: Vector3;
 }
 
-const specularStrength = 0.25;
-const shininess = 32;
 const ambient = 0.1;
 const baseColor = new Vector3(0.5, 0.5, 0.5);
 
@@ -49,9 +48,7 @@ export class SmoothShader extends BaseShader<Uniforms> {
     const worldViewDir = this.uniforms.orthographic
       ? this.uniforms.worldViewDir
       : this.uniforms.worldCamPos.subtract(worldPos).normalize();
-    const halfwayDir = worldViewDir.add(this.uniforms.worldLightDir).normalize();
-    let spec = intPow(Math.max(worldNormal.dot(halfwayDir), 0), shininess);
-    spec *= specularStrength;
+    const spec = blinnPhongHighlight(worldNormal, worldViewDir, this.uniforms.worldLightDir);
     const diffuse = Math.max(worldNormal.dot(this.uniforms.worldLightDir), 0);
     const finalColor = baseColor.scale(diffuse + ambient).addScalarInPlace(spec);
 

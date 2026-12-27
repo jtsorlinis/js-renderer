@@ -1,7 +1,8 @@
-import { Vector3, Matrix4, Vector2, intPow } from "../maths";
+import { Vector3, Matrix4 } from "../maths";
 import { Material } from "../materials/Material";
 import type { Mesh } from "../utils/mesh";
 import { BaseShader } from "./BaseShader";
+import { blinnPhongHighlight } from "./shaderHelpers";
 
 export interface Uniforms {
   model: Mesh;
@@ -15,15 +16,12 @@ export interface Uniforms {
   material: Material;
 }
 
-const specularStrength = 0.25;
-const shininess = 32;
 const ambient = 0.1;
 
 export class TexturedShader extends BaseShader<Uniforms> {
   // Varyings are interpolated per pixel in fragment().
   vWorldNormal = this.varying(Vector3);
   vWorldPos = this.varying(Vector3);
-  vUV = this.varying(Vector2);
 
   vertex = () => {
     // Load source vertex data.
@@ -37,7 +35,6 @@ export class TexturedShader extends BaseShader<Uniforms> {
     // Emit per-vertex values to be interpolated over the triangle.
     this.v2f(this.vWorldNormal, worldNormal);
     this.v2f(this.vWorldPos, worldPos);
-    this.v2f(this.vUV, Vector2.fromArray(model.uvs, i));
 
     // Return clip-space position.
     return this.uniforms.mvp.transformPoint4(modelPos);
@@ -49,15 +46,14 @@ export class TexturedShader extends BaseShader<Uniforms> {
     const worldPos = this.interpolateVec3(this.vWorldPos);
 
     // Sample albedo texture.
-    const baseColor = this.sampleFiltered(this.uniforms.material.colorTexture, this.vUV);
+    const { material, model } = this.uniforms;
+    const baseColor = this.sampleFiltered(material.colorTexture, model.uvs);
 
     // Basic Blinn-Phong lighting in world space.
     const worldViewDir = this.uniforms.orthographic
       ? this.uniforms.worldViewDir
       : this.uniforms.worldCamPos.subtract(worldPos).normalize();
-    const halfwayDir = worldViewDir.add(this.uniforms.worldLightDir).normalize();
-    let spec = intPow(Math.max(worldNormal.dot(halfwayDir), 0), shininess);
-    spec *= specularStrength;
+    const spec = blinnPhongHighlight(worldNormal, worldViewDir, this.uniforms.worldLightDir);
     const diffuse = Math.max(worldNormal.dot(this.uniforms.worldLightDir), 0);
     const finalColor = baseColor.scaleInPlace(diffuse + ambient).addScalarInPlace(spec);
 

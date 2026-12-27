@@ -39,10 +39,11 @@ export abstract class BaseShader<TUniforms = unknown> {
 
   private varyings: Varying[] = [];
 
-  startTriangle = (pixelArea: number) => {
+  // Runs once before the pixel loop. Flat shaders also work out the face colour here.
+  startTriangle(pixelArea: number) {
     this.pixelArea = pixelArea;
     this.lastTexture = undefined;
-  };
+  }
 
   varying = <C extends VectorClass>(type: C): Varying<C> => {
     const varying = { type, size: type.size, data: new Float64Array(0) };
@@ -95,19 +96,19 @@ export abstract class BaseShader<TUniforms = unknown> {
     this.v2 = indices[triangleId * 3 + 2];
   };
 
-  vertexPosition = (vertexId: number) => {
-    const data = this.position.data;
-    const offset = vertexId * 4;
-    return new Vector4(data[offset], data[offset + 1], data[offset + 2], data[offset + 3]);
-  };
+  vertexPosition = (vertexId: number) => Vector4.fromArray(this.position.data, vertexId);
 
-  interpolateVec2 = (varying: Varying<typeof Vector2>) => {
+  // UVs don't change in our vertex shaders. Interpolate straight from the mesh's UV buffer
+  // instead of copying it into a varying every frame.
+  interpolateUV = (uvs: Float64Array) => {
     const { u, v, w } = this.bc;
-    const d = varying.data;
     const a = this.v0 * 2;
     const b = this.v1 * 2;
     const c = this.v2 * 2;
-    return new Vector2(d[a] * u + d[b] * v + d[c] * w, d[a + 1] * u + d[b + 1] * v + d[c + 1] * w);
+    return new Vector2(
+      uvs[a] * u + uvs[b] * v + uvs[c] * w,
+      uvs[a + 1] * u + uvs[b + 1] * v + uvs[c + 1] * w,
+    );
   };
 
   interpolateVec3 = (varying: Varying<typeof Vector3>) => {
@@ -141,15 +142,16 @@ export abstract class BaseShader<TUniforms = unknown> {
   // one before, so it's log4 (half of log2) of how many texels of the full texture land on a pixel.
   // It's the same for the whole triangle, so it's only worked out again for another texture. (No
   // shader reads the same texture with different UVs.)
-  private mipmapLevel = (texture: Texture, uvs: Varying<typeof Vector2>) => {
+  private mipmapLevel = (texture: Texture, uvs: Float64Array) => {
     if (texture !== this.lastTexture) {
-      const d = uvs.data;
       const a = this.v0 * 2;
       const b = this.v1 * 2;
       const c = this.v2 * 2;
       const uvArea =
-        Math.abs((d[b] - d[a]) * (d[c + 1] - d[a + 1]) - (d[b + 1] - d[a + 1]) * (d[c] - d[a])) *
-        0.5;
+        Math.abs(
+          (uvs[b] - uvs[a]) * (uvs[c + 1] - uvs[a + 1]) -
+          (uvs[b + 1] - uvs[a + 1]) * (uvs[c] - uvs[a]),
+        ) * 0.5;
       const texelsPerPixel = (uvArea * texture.width * texture.height) / this.pixelArea;
       const level = texelsPerPixel > 1 ? Math.round(Math.log2(texelsPerPixel) / 2) : 0;
       this.lastMipmapLevel = Math.min(level, texture.mipmaps.length - 1);
@@ -159,9 +161,9 @@ export abstract class BaseShader<TUniforms = unknown> {
   };
 
   // Reads one texture at this pixel
-  sampleFiltered = (texture: Texture, uvs: Varying<typeof Vector2>) => {
+  sampleFiltered = (texture: Texture, uvs: Float64Array) => {
     const level = this.mipmapLevel(texture, uvs);
-    const uv = this.interpolateVec2(uvs);
+    const uv = this.interpolateUV(uvs);
     const { topLeft, topRight, bottomLeft, bottomRight, x, y } = texture.findTexels(uv, level);
     const { data } = texture.mipmaps[level];
     return new Vector3(
@@ -171,35 +173,39 @@ export abstract class BaseShader<TUniforms = unknown> {
     );
   };
 
-  // Reads all of a material's textures at this pixel. They're the same size, so the same four
-  // texels do for each. Written out in full, because a helper that returns vectors is slower.
+  // Reuse these vectors. The fragment shader finishes reading them before the next sample.
+  private sample = { baseColor: Vector3.Zero, normalTexel: Vector3.Zero, orm: Vector3.Zero };
+
+  // The textures have the same size, so the same four texels do for each.
   sampleMaterial = (
     { colorTexture, normalTexture, ormTexture }: Material,
-    uvs: Varying<typeof Vector2>,
+    uvs: Float64Array,
+    includeOrm = true,
   ) => {
     const level = this.mipmapLevel(colorTexture, uvs);
-    const uv = this.interpolateVec2(uvs);
+    const uv = this.interpolateUV(uvs);
     const { topLeft, topRight, bottomLeft, bottomRight, x, y } = colorTexture.findTexels(uv, level);
     const color = colorTexture.mipmaps[level].data;
     const normal = normalTexture.mipmaps[level].data;
+    this.sample.baseColor.set(
+      bilinear(color, topLeft, topRight, bottomLeft, bottomRight, x, y),
+      bilinear(color, topLeft + 1, topRight + 1, bottomLeft + 1, bottomRight + 1, x, y),
+      bilinear(color, topLeft + 2, topRight + 2, bottomLeft + 2, bottomRight + 2, x, y),
+    );
+    this.sample.normalTexel.set(
+      bilinear(normal, topLeft, topRight, bottomLeft, bottomRight, x, y),
+      bilinear(normal, topLeft + 1, topRight + 1, bottomLeft + 1, bottomRight + 1, x, y),
+      bilinear(normal, topLeft + 2, topRight + 2, bottomLeft + 2, bottomRight + 2, x, y),
+    );
+    // Only PBR and IBL use occlusion, roughness and metallic.
+    if (!includeOrm) return this.sample;
     const orm = ormTexture.mipmaps[level].data;
-    return {
-      baseColor: new Vector3(
-        bilinear(color, topLeft, topRight, bottomLeft, bottomRight, x, y),
-        bilinear(color, topLeft + 1, topRight + 1, bottomLeft + 1, bottomRight + 1, x, y),
-        bilinear(color, topLeft + 2, topRight + 2, bottomLeft + 2, bottomRight + 2, x, y),
-      ),
-      normalTexel: new Vector3(
-        bilinear(normal, topLeft, topRight, bottomLeft, bottomRight, x, y),
-        bilinear(normal, topLeft + 1, topRight + 1, bottomLeft + 1, bottomRight + 1, x, y),
-        bilinear(normal, topLeft + 2, topRight + 2, bottomLeft + 2, bottomRight + 2, x, y),
-      ),
-      orm: new Vector3(
-        bilinear(orm, topLeft, topRight, bottomLeft, bottomRight, x, y),
-        bilinear(orm, topLeft + 1, topRight + 1, bottomLeft + 1, bottomRight + 1, x, y),
-        bilinear(orm, topLeft + 2, topRight + 2, bottomLeft + 2, bottomRight + 2, x, y),
-      ),
-    };
+    this.sample.orm.set(
+      bilinear(orm, topLeft, topRight, bottomLeft, bottomRight, x, y),
+      bilinear(orm, topLeft + 1, topRight + 1, bottomLeft + 1, bottomRight + 1, x, y),
+      bilinear(orm, topLeft + 2, topRight + 2, bottomLeft + 2, bottomRight + 2, x, y),
+    );
+    return this.sample;
   };
 
   // Turns a normal map texel from tangent space, where +Z points straight out of the surface, to
@@ -242,9 +248,10 @@ export abstract class BaseShader<TUniforms = unknown> {
 
     let litSamples = 0;
     for (let y = centerY - 1; y <= centerY + 1; y++) {
-      for (let x = centerX - 1; x <= centerX + 1; x++) {
-        if (compareDepth <= data[y * width + x]) litSamples++;
-      }
+      const i = y * width + centerX;
+      litSamples += Number(compareDepth <= data[i - 1]);
+      litSamples += Number(compareDepth <= data[i]);
+      litSamples += Number(compareDepth <= data[i + 1]);
     }
     return litSamples / 9;
   };

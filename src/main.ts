@@ -20,7 +20,7 @@ import { resolveShadingSelection, type RenderMode } from "./renderSettings";
 import { loadHdrTexture } from "./utils/hdrLoader";
 import { TiledWorkerRenderer, type FrameTransforms } from "./workers/TiledWorkerRenderer";
 
-const CANVAS_HEIGHT = 720;
+const CANVAS_HEIGHT = 768;
 const MULTITHREADED_CANVAS_HEIGHT = 1200;
 const ASPECT_RATIO = 4 / 3;
 const FOV = 50;

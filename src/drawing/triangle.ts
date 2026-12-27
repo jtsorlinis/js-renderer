@@ -16,9 +16,10 @@ export const triangle = (
   depthBuffer: DepthTexture,
   tonemap?: boolean,
 ) => {
-  const p0 = shader.vertexPosition(shader.v0);
-  const p1 = shader.vertexPosition(shader.v1);
-  const p2 = shader.vertexPosition(shader.v2);
+  const positions = shader.position.data;
+  const p0 = Vector4.fromArray(positions, shader.v0);
+  const p1 = Vector4.fromArray(positions, shader.v1);
+  const p2 = Vector4.fromArray(positions, shader.v2);
 
   // Counter-clockwise triangles are front-facing. Skip the others.
   const area = edgeFunction(p0, p1, p2);

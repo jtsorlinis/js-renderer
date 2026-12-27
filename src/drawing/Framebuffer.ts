@@ -26,17 +26,18 @@ const tonemapKhronosPbrNeutral = (color: Vector3) => {
 
   const x = Math.min(color.x, Math.min(color.y, color.z));
   const offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
-  color.addScalarInPlace(-offset);
+  // A flat shader can use the same colour for a whole triangle. Keep its input intact.
+  const mapped = new Vector3(color.x - offset, color.y - offset, color.z - offset);
 
-  const peak = Math.max(color.x, Math.max(color.y, color.z));
-  if (peak < startCompression) return color;
+  const peak = Math.max(mapped.x, Math.max(mapped.y, mapped.z));
+  if (peak < startCompression) return mapped;
 
   const d = 1 - startCompression;
   const newPeak = 1 - (d * d) / (peak + d - startCompression);
-  color.scaleInPlace(newPeak / peak);
+  mapped.scaleInPlace(newPeak / peak);
 
   const g = 1 - 1 / (desaturation * (peak - newPeak) + 1);
-  return color.scaleInPlace(1 - g).addScalarInPlace(g * newPeak);
+  return mapped.scaleInPlace(1 - g).addScalarInPlace(g * newPeak);
 };
 
 export class Framebuffer {
@@ -53,21 +54,21 @@ export class Framebuffer {
   }
 
   setPixelTonemapped = (index: number, color: Vector3) => {
-    const base = index * 4;
-    const tmColor = tonemapKhronosPbrNeutral(color);
-    this.data[base + 0] = linearToSrgb8(tmColor.x);
-    this.data[base + 1] = linearToSrgb8(tmColor.y);
-    this.data[base + 2] = linearToSrgb8(tmColor.z);
-    this.data[base + 3] = 255;
+    this.setPixel(index, tonemapKhronosPbrNeutral(color));
   };
 
   setPixel = (index: number, color: Vector3) => {
-    const base = index * 4;
-    this.data[base + 0] = linearToSrgb8(color.x);
-    this.data[base + 1] = linearToSrgb8(color.y);
-    this.data[base + 2] = linearToSrgb8(color.z);
-    this.data[base + 3] = 255;
+    this.setPixel8(index, linearToSrgb8(color.x), linearToSrgb8(color.y), linearToSrgb8(color.z));
   };
+
+  // Write a colour that's already in 8-bit sRGB, like the white lines in wireframe mode.
+  setPixel8(index: number, r: number, g: number, b: number) {
+    const base = index * 4;
+    this.data[base + 0] = r;
+    this.data[base + 1] = g;
+    this.data[base + 2] = b;
+    this.data[base + 3] = 255;
+  }
 
   clear = () => {
     this.data.fill(0);
