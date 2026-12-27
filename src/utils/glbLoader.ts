@@ -101,7 +101,8 @@ type PrimitiveInstance = {
   worldMatrix: Matrix4;
 };
 
-type ParsedGlb = {
+export type ParsedGlb = {
+  url: string;
   json: Gltf;
   binaryChunk: ArrayBuffer;
 };
@@ -149,7 +150,7 @@ const requireValue = <T>(value: T | undefined, message: string): T => {
   return value;
 };
 
-const readGlb = async (url: string): Promise<ParsedGlb> => {
+export const readGlb = async (url: string): Promise<ParsedGlb> => {
   const response = await fetch(url);
   if (!response.ok) {
     throw new Error(`Failed to load GLB asset: ${url} (${response.status} ${response.statusText})`);
@@ -202,6 +203,7 @@ const readGlb = async (url: string): Promise<ParsedGlb> => {
   }
 
   return {
+    url,
     json: JSON.parse(jsonChunk.trim()) as Gltf,
     binaryChunk,
   };
@@ -525,23 +527,14 @@ const convertGlbGeometry = (gltf: Gltf, binaryChunk: ArrayBuffer, scale: number)
   };
 };
 
-const loadTexture = async (
-  gltf: Gltf,
-  binaryChunk: ArrayBuffer,
-  imageIndex: number | undefined,
-  assetUrl: string,
-  fallback: Texture,
-  descriptor: TextureDescriptor,
-) => {
-  if (imageIndex === undefined) {
-    return fallback;
-  }
+const loadImage = async ({ json, binaryChunk, url }: ParsedGlb, imageIndex?: number) => {
+  if (imageIndex === undefined) return undefined;
 
-  const image = requireValue(gltf.images?.[imageIndex], `Missing image ${imageIndex}`);
+  const image = requireValue(json.images?.[imageIndex], `Missing image ${imageIndex}`);
 
   if (image.bufferView !== undefined) {
     const bufferView = requireValue(
-      gltf.bufferViews?.[image.bufferView],
+      json.bufferViews?.[image.bufferView],
       `Missing buffer view ${image.bufferView}`,
     );
     const byteOffset = bufferView.byteOffset ?? 0;
@@ -549,15 +542,15 @@ const loadTexture = async (
     const bytes = new Uint8Array(binaryChunk, byteOffset, bufferView.byteLength);
     const objectUrl = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
     try {
-      return await Texture.Load(objectUrl, descriptor);
+      return await Texture.loadPixels(objectUrl);
     } finally {
       URL.revokeObjectURL(objectUrl);
     }
   }
 
   if (image.uri) {
-    const baseUrl = new URL(assetUrl, window.location.href);
-    return Texture.Load(new URL(image.uri, baseUrl).toString(), descriptor);
+    const baseUrl = new URL(url, window.location.href);
+    return Texture.loadPixels(new URL(image.uri, baseUrl).toString());
   }
 
   throw new Error(`Image ${imageIndex} does not contain data`);
@@ -574,13 +567,13 @@ const getTextureSourceIndex = (gltf: Gltf, textureIndex: number | undefined) => 
 
 // Occlusion, roughness and metallic go in red, green and blue. glTF already keeps roughness in
 // green and metallic in blue, so only the red is missing.
-const packOrmTexture = (occlusionTexture: Texture, metallicRoughnessTexture: Texture) => {
-  const width = Math.max(occlusionTexture.width, metallicRoughnessTexture.width);
-  const height = Math.max(occlusionTexture.height, metallicRoughnessTexture.height);
-  const occlusion = occlusionTexture.resize(width, height);
+const packOrmTexture = (occlusionTexture: Texture | undefined, metallicRoughnessTexture: Texture) => {
+  const width = Math.max(occlusionTexture?.width ?? 1, metallicRoughnessTexture.width);
+  const height = Math.max(occlusionTexture?.height ?? 1, metallicRoughnessTexture.height);
+  const occlusion = occlusionTexture?.resize(width, height);
   const orm = metallicRoughnessTexture.resize(width, height);
   for (let i = 0; i < orm.data.length; i += 3) {
-    orm.data[i] = occlusion.data[i];
+    orm.data[i] = occlusion?.data[i] ?? 1;
   }
   return orm;
 };
@@ -602,62 +595,59 @@ const applyBaseColorFactor = (texture: Texture, factor: Vector3) => {
 
 const LINEAR_COLOR: TextureDescriptor = { type: "color", colorSpace: "linear" };
 
-// Loads a GLB, centred and fitted inside a sphere of radius scale
-export const loadGlbAsset = async (url: string, scale = 1) => {
-  const { json, binaryChunk } = await readGlb(url);
-  const converted = convertGlbGeometry(json, binaryChunk, scale);
-  const loadSource = (
-    imageIndex: number | undefined,
-    fallback: Texture,
-    descriptor: TextureDescriptor,
-  ) => loadTexture(json, binaryChunk, imageIndex, url, fallback, descriptor);
+// Build the mesh and decode the images, keeping the original bytes per channel.
+export const prepareGlb = async (glb: ParsedGlb, scale = 1) => {
+  const { json, binaryChunk } = glb;
+  const { mesh, pbrMaterial, baseColorTextureIndex, normalTextureIndex } =
+    convertGlbGeometry(json, binaryChunk, scale);
 
-  const metallicRoughnessSourceIndex = getTextureSourceIndex(
-    json,
-    converted.pbrMaterial.metallicRoughnessTextureIndex,
-  );
-  const occlusionSourceIndex = getTextureSourceIndex(
-    json,
-    converted.pbrMaterial.occlusionTextureIndex,
-  );
-  const ormTexturePromise =
-    metallicRoughnessSourceIndex !== undefined &&
-    metallicRoughnessSourceIndex === occlusionSourceIndex
-      ? loadSource(metallicRoughnessSourceIndex, Texture.White, LINEAR_COLOR)
-      : Promise.all([
-          loadSource(occlusionSourceIndex, Texture.White, LINEAR_COLOR),
-          loadSource(metallicRoughnessSourceIndex, Texture.White, LINEAR_COLOR),
-        ]).then(([occlusionTexture, metallicRoughnessTexture]) =>
-          packOrmTexture(occlusionTexture, metallicRoughnessTexture),
-        );
-
-  const [colorTexture, normalTexture, ormTexture] = await Promise.all([
-    loadSource(getTextureSourceIndex(json, converted.baseColorTextureIndex), Texture.White, {
-      type: "color",
-      colorSpace: "srgb",
-    }),
-    loadSource(getTextureSourceIndex(json, converted.normalTextureIndex), Texture.Normal, {
-      type: "normal",
-      colorSpace: "linear",
-    }),
-    ormTexturePromise,
+  // The occlusion and metallic-roughness textures often share a single image.
+  const mrIndex = getTextureSourceIndex(json, pbrMaterial.metallicRoughnessTextureIndex);
+  const occlusionIndex = getTextureSourceIndex(json, pbrMaterial.occlusionTextureIndex);
+  const mrImage = loadImage(glb, mrIndex);
+  const [color, normal, metallicRoughness, occlusion] = await Promise.all([
+    loadImage(glb, getTextureSourceIndex(json, baseColorTextureIndex)),
+    loadImage(glb, getTextureSourceIndex(json, normalTextureIndex)),
+    mrImage,
+    occlusionIndex === mrIndex ? mrImage : loadImage(glb, occlusionIndex),
   ]);
+  return { mesh, pbrMaterial, color, normal, metallicRoughness, occlusion };
+};
+
+export type GlbAsset = Awaited<ReturnType<typeof prepareGlb>>;
+
+// Only selected models need the much larger floating-point textures and their mipmaps.
+export const buildGlbModel = (asset: GlbAsset) => {
+  const { mesh, pbrMaterial, color, normal, metallicRoughness, occlusion } = asset;
+  const colorTexture = color
+    ? Texture.fromPixels(color, { type: "color", colorSpace: "srgb" })
+    : Texture.White;
+  const normalTexture = normal
+    ? Texture.fromPixels(normal, { type: "normal", colorSpace: "linear" })
+    : Texture.Normal;
+  let ormTexture = metallicRoughness
+    ? Texture.fromPixels(metallicRoughness, LINEAR_COLOR)
+    : Texture.White;
+  if (occlusion !== metallicRoughness) {
+    const ao = occlusion ? Texture.fromPixels(occlusion, LINEAR_COLOR) : undefined;
+    ormTexture = packOrmTexture(ao, ormTexture);
+  }
 
   // Shaders read a material's textures together, so they all get the size of the largest one
   const width = Math.max(colorTexture.width, normalTexture.width, ormTexture.width);
   const height = Math.max(colorTexture.height, normalTexture.height, ormTexture.height);
 
   return {
-    mesh: converted.mesh,
+    mesh,
     material: {
-      colorTexture: applyBaseColorFactor(colorTexture, converted.pbrMaterial.baseColorFactor)
+      colorTexture: applyBaseColorFactor(colorTexture, pbrMaterial.baseColorFactor)
         .resize(width, height)
         .buildMipmaps(),
       normalTexture: normalTexture.resize(width, height).buildMipmaps(),
-      metallicFactor: converted.pbrMaterial.metallicFactor,
-      occlusionStrength: converted.pbrMaterial.occlusionStrength,
+      metallicFactor: pbrMaterial.metallicFactor,
+      occlusionStrength: pbrMaterial.occlusionStrength,
       ormTexture: ormTexture.resize(width, height).buildMipmaps(),
-      roughnessFactor: converted.pbrMaterial.roughnessFactor,
+      roughnessFactor: pbrMaterial.roughnessFactor,
     },
   };
 };

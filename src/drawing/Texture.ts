@@ -136,26 +136,23 @@ export class Texture {
     return new Texture(new Float32Array([0, 0, 1]));
   }
 
-  static Load = async (imageURL: string, descriptor: TextureDescriptor) => {
-    const img = new Image();
-    img.src = imageURL;
-    await img.decode();
-    const scale =
-      Math.max(img.width, img.height) > TEXTURE_SIZE_LIMIT
-        ? TEXTURE_SIZE_LIMIT / Math.max(img.width, img.height)
-        : 1;
-    const targetWidth = Math.max(1, Math.round(img.width * scale));
-    const targetHeight = Math.max(1, Math.round(img.height * scale));
-    const offScreenCanvas = new OffscreenCanvas(targetWidth, targetHeight);
-    const offScreenCtx = offScreenCanvas.getContext("2d");
-    if (!offScreenCtx) {
-      throw new Error("Could not get texture context");
-    }
-    offScreenCtx.imageSmoothingEnabled = true;
-    offScreenCtx.imageSmoothingQuality = "high";
-    offScreenCtx.drawImage(img, 0, 0, targetWidth, targetHeight);
-    const pixels = offScreenCtx.getImageData(0, 0, targetWidth, targetHeight).data;
+  // Keep prefetched images as bytes until the model is selected.
+  static async loadPixels(url: string) {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const scale = Math.min(1, TEXTURE_SIZE_LIMIT / Math.max(image.width, image.height));
+    const width = Math.max(1, Math.round(image.width * scale));
+    const height = Math.max(1, Math.round(image.height * scale));
+    const ctx = new OffscreenCanvas(width, height).getContext("2d");
+    if (!ctx) throw new Error("Could not get texture context");
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(image, 0, 0, width, height);
+    return ctx.getImageData(0, 0, width, height);
+  }
 
+  static fromPixels({ data: pixels, width, height }: ImageData, descriptor: TextureDescriptor) {
     // Channels are bytes, so decode each of the 256 values once
     const decoded = new Float32Array(256);
     for (let byte = 0; byte < 256; byte++) {
@@ -174,6 +171,6 @@ export class Texture {
       data[dataIndex++] = decoded[pixels[i + 1]];
       data[dataIndex++] = decoded[pixels[i + 2]];
     }
-    return new Texture(data, targetWidth, targetHeight);
-  };
+    return new Texture(data, width, height);
+  }
 }
