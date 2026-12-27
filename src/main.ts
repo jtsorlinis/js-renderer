@@ -2,7 +2,7 @@ import "./style.css";
 import { Matrix4, Vector3 } from "./maths";
 import { DepthTexture, Framebuffer, edgeFunction, line, triangle } from "./drawing";
 import { getModelRadius } from "./utils/mesh";
-import { ensureModelUrlOption, type ModelOption } from "./utils/modelLoader";
+import { ensureModelUrlOption, prefetchModels, type ModelOption } from "./utils/modelLoader";
 import {
   alignSunWithLight,
   buildEnvironmentIbl,
@@ -161,6 +161,8 @@ const rebuildBackdrop = () => {
 rebuildBackdrop();
 
 const initialModelOption = await initialModelRequest;
+// Prepare the heads in the order the slider visits them, from Vector through PS5.
+prefetchModels(SHADING_PRESETS.map((preset) => preset.model).reverse());
 
 let model = initialModelOption.mesh;
 let material = initialModelOption.material;
