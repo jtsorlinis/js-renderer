@@ -1,8 +1,18 @@
 import { Framebuffer, Texture } from "../drawing";
-import { bilinear, clamp, Vector3 } from "../maths";
+import { bilinear, clamp, intPow, Vector3 } from "../maths";
 
 const EPSILON = 0.00001;
 export const INV_PI = 1 / Math.PI;
+
+// Blinn-Phong highlights peak when the normal points halfway between the light and the viewer.
+// Dividing the dot product by the length of the sum normalises the halfway vector.
+export const blinnPhongHighlight = (normal: Vector3, viewDir: Vector3, lightDir: Vector3) => {
+  const shininess = 32;
+  const specularStrength = 0.25;
+  const halfway = viewDir.add(lightDir);
+  const nDotH = Math.max(normal.dot(halfway) / halfway.length(), 0);
+  return intPow(nDotH, shininess) * specularStrength;
+};
 
 export interface IblData {
   irradiance: Float32Array;

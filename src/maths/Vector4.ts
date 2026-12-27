@@ -40,15 +40,6 @@ export class Vector4 {
     return this;
   }
 
-  floor() {
-    return new Vector4(
-      Math.floor(this.x),
-      Math.floor(this.y),
-      Math.floor(this.z),
-      Math.floor(this.w),
-    );
-  }
-
   // Converts clip space to NDC in place and keeps reciprocal W for perspective-correct interpolation.
   perspectiveDivide() {
     const invW = 1 / this.w;

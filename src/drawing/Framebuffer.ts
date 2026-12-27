@@ -48,36 +48,49 @@ export class Framebuffer {
   }
 
   setPixelTonemapped = (x: number, y: number, color: Vector3) => {
-    const index = (x + y * this.width) * 4;
-    this.imageData.data[index + 0] = linearToSrgb8(tonemapAces(color.x));
-    this.imageData.data[index + 1] = linearToSrgb8(tonemapAces(color.y));
-    this.imageData.data[index + 2] = linearToSrgb8(tonemapAces(color.z));
-    this.imageData.data[index + 3] = 255;
+    this.setPixel8(
+      x + y * this.width,
+      linearToSrgb8(tonemapAces(color.x)),
+      linearToSrgb8(tonemapAces(color.y)),
+      linearToSrgb8(tonemapAces(color.z)),
+    );
   };
 
   setPixelQuantize5Dither = (x: number, y: number, color: Vector3) => {
-    const index = (x + y * this.width) * 4;
-    this.imageData.data[index + 0] = linearToSrgb8(quantizeOrdered(color.x, 31, x, y));
-    this.imageData.data[index + 1] = linearToSrgb8(quantizeOrdered(color.y, 31, x, y));
-    this.imageData.data[index + 2] = linearToSrgb8(quantizeOrdered(color.z, 31, x, y));
-    this.imageData.data[index + 3] = 255;
+    this.setPixel8(
+      x + y * this.width,
+      linearToSrgb8(quantizeOrdered(color.x, 31, x, y)),
+      linearToSrgb8(quantizeOrdered(color.y, 31, x, y)),
+      linearToSrgb8(quantizeOrdered(color.z, 31, x, y)),
+    );
   };
 
   setPixelQuantize4Dither = (x: number, y: number, color: Vector3) => {
-    const index = (x + y * this.width) * 4;
-    this.imageData.data[index + 0] = linearToSrgb8(quantizeOrdered(color.x, 15, x, y));
-    this.imageData.data[index + 1] = linearToSrgb8(quantizeOrdered(color.y, 15, x, y));
-    this.imageData.data[index + 2] = linearToSrgb8(quantizeOrdered(color.z, 15, x, y));
-    this.imageData.data[index + 3] = 255;
+    this.setPixel8(
+      x + y * this.width,
+      linearToSrgb8(quantizeOrdered(color.x, 15, x, y)),
+      linearToSrgb8(quantizeOrdered(color.y, 15, x, y)),
+      linearToSrgb8(quantizeOrdered(color.z, 15, x, y)),
+    );
   };
 
   setPixel = (x: number, y: number, color: Vector3) => {
-    const index = (x + y * this.width) * 4;
-    this.data[index + 0] = linearToSrgb8(color.x);
-    this.data[index + 1] = linearToSrgb8(color.y);
-    this.data[index + 2] = linearToSrgb8(color.z);
-    this.data[index + 3] = 255;
+    this.setPixel8(
+      x + y * this.width,
+      linearToSrgb8(color.x),
+      linearToSrgb8(color.y),
+      linearToSrgb8(color.z),
+    );
   };
+
+  // Write a colour that's already in 8-bit sRGB, like the green lines in Vector mode.
+  setPixel8(index: number, r: number, g: number, b: number) {
+    const base = index * 4;
+    this.data[base + 0] = r;
+    this.data[base + 1] = g;
+    this.data[base + 2] = b;
+    this.data[base + 3] = 255;
+  }
 
   clear = () => {
     this.data.fill(0);

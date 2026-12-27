@@ -1,8 +1,9 @@
-import { BaseShader } from "./BaseShader";
-import { Vector3, Matrix4, Vector2, Vector4, intPow } from "../maths";
-import { Material } from "../materials/Material";
-import { Mesh } from "../utils/mesh";
+import { Vector3, Matrix4, Vector4 } from "../maths";
+import type { Material } from "../materials/Material";
 import type { TextureFiltering } from "../renderSettings";
+import type { Mesh } from "../utils/mesh";
+import { BaseShader } from "./BaseShader";
+import { blinnPhongHighlight } from "./shaderHelpers";
 
 export interface Uniforms {
   model: Mesh;
@@ -17,13 +18,10 @@ export interface Uniforms {
   textureFiltering?: TextureFiltering;
 }
 
-const specularStrength = 0.25;
-const shininess = 32;
 const ambient = 0.1;
 
 export class GouraudShader extends BaseShader<Uniforms> {
   vLighting = this.varying(Vector4);
-  vUv = this.varying(Vector2);
 
   vertex = () => {
     const model = this.uniforms.model;
@@ -37,18 +35,13 @@ export class GouraudShader extends BaseShader<Uniforms> {
     if (this.uniforms.useSpecular) {
       const worldPos = this.uniforms.modelMat.transformPoint(modelPos);
       const worldViewDir = this.uniforms.worldCamPos.subtract(worldPos).normalize();
-      const halfwayDir = worldViewDir.add(this.uniforms.worldLightDir).normalize();
-      spec = intPow(Math.max(worldNormal.dot(halfwayDir), 0), shininess);
-      spec *= specularStrength;
+      spec = blinnPhongHighlight(worldNormal, worldViewDir, this.uniforms.worldLightDir);
     }
 
     const diffuse = Math.max(worldNormal.dot(this.uniforms.worldLightDir), 0);
     const lighting = Vector3.One.scaleInPlace(diffuse + ambient).extend(spec);
 
     this.v2f(this.vLighting, lighting);
-    if (!this.uniforms.disableTexture) {
-      this.v2f(this.vUv, Vector2.fromArray(model.uvs, i));
-    }
 
     // Return clip-space position.
     return this.uniforms.mvp.transformPoint4(modelPos);
@@ -57,12 +50,12 @@ export class GouraudShader extends BaseShader<Uniforms> {
   fragment = () => {
     let baseColor = new Vector3(0.75, 0.75, 0.75);
     if (!this.uniforms.disableTexture) {
-      const { colorTexture } = this.uniforms.material;
+      const { material, model, textureFiltering } = this.uniforms;
       // Both ways of sampling read the full texture, which is mipmap level 0
       baseColor =
-        this.uniforms.textureFiltering === "bilinear"
-          ? this.sampleFiltered(colorTexture, this.vUv, 0)
-          : this.sampleNearest(colorTexture, this.vUv);
+        textureFiltering === "bilinear"
+          ? this.sampleFiltered(material.colorTexture, model.uvs, 0)
+          : this.sampleNearest(material.colorTexture, model.uvs);
     }
 
     const lighting = this.interpolateVec4(this.vLighting);

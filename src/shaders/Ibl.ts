@@ -1,4 +1,4 @@
-import { Vector3, Matrix4, Vector4, Vector2, roundPositive, saturate } from "../maths";
+import { Vector3, Matrix4, Vector4, roundPositive, saturate } from "../maths";
 import { DepthTexture } from "../drawing";
 import { type Material } from "../materials/Material";
 import type { Mesh } from "../utils/mesh";
@@ -33,7 +33,6 @@ export interface Uniforms {
 const lightIntensity = 2;
 
 export class IblShader extends BaseShader<Uniforms> {
-  vUV = this.varying(Vector2);
   vWorldPos = this.varying(Vector3);
   vWorldNormal = this.varying(Vector3);
   vWorldTangent = this.varying(Vector4);
@@ -48,7 +47,6 @@ export class IblShader extends BaseShader<Uniforms> {
     const worldNormal = this.uniforms.normalMat.transformDirection(modelNormal).normalize();
     const worldTangent = this.uniforms.modelMat.transformDirection4(modelTangent).normalize3();
 
-    this.v2f(this.vUV, Vector2.fromArray(model.uvs, i));
     this.v2f(this.vWorldPos, worldPos);
     this.v2f(this.vWorldNormal, worldNormal);
     this.v2f(this.vWorldTangent, worldTangent);
@@ -57,10 +55,10 @@ export class IblShader extends BaseShader<Uniforms> {
   };
 
   fragment = () => {
-    const { material, worldLightDir, iblData: ibl } = this.uniforms;
+    const { material, model, worldLightDir, iblData: ibl } = this.uniforms;
 
     // 1) What the surface is like here
-    const { baseColor, normalTexel, orm } = this.sampleMaterial(material, this.vUV);
+    const { baseColor, normalTexel, orm } = this.sampleMaterial(material, model.uvs);
     const normal = this.tangentToWorld(normalTexel, this.vWorldNormal, this.vWorldTangent);
     const occlusion = 1 + (orm.x - 1) * material.occlusionStrength;
     const roughness = Math.max(0.045, saturate(orm.y * material.roughnessFactor));
@@ -99,9 +97,11 @@ export class IblShader extends BaseShader<Uniforms> {
     // 3) How much of that light it sends towards the viewer
     const direct = new Vector3(0, 0, 0);
     if (sunlight > 0 && nDotV > 0) {
-      const halfDir = viewDir.add(worldLightDir).normalize();
-      const nDotH = saturate(normal.dot(halfDir));
-      const schlick = schlickWeight(saturate(viewDir.dot(halfDir)));
+      // Normalise the halfway vector by scaling its two dot products.
+      const halfway = viewDir.add(worldLightDir);
+      const invLength = 1 / halfway.length();
+      const nDotH = saturate(normal.dot(halfway) * invLength);
+      const schlick = schlickWeight(saturate(viewDir.dot(halfway) * invLength));
       const specular = distributionGgx(nDotH, roughness) * visibilitySmith(nDotV, nDotL, roughness);
       direct.x = shadeChannel(f0.x, schlick, diffuse.x, specular) * sunlight;
       direct.y = shadeChannel(f0.y, schlick, diffuse.y, specular) * sunlight;

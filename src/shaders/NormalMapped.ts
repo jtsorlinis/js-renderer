@@ -1,8 +1,9 @@
-import { Vector3, Matrix4, Vector4, Vector2, intPow } from "../maths";
+import { Vector3, Matrix4, Vector4 } from "../maths";
 import { DepthTexture } from "../drawing";
 import { Material } from "../materials/Material";
 import type { Mesh } from "../utils/mesh";
 import { BaseShader } from "./BaseShader";
+import { blinnPhongHighlight } from "./shaderHelpers";
 
 export interface Uniforms {
   model: Mesh;
@@ -17,13 +18,10 @@ export interface Uniforms {
   receiveShadows: boolean;
 }
 
-const specularStrength = 0.25;
-const shininess = 32;
 const ambient = 0.1;
 
 export class NormalMappedShader extends BaseShader<Uniforms> {
   // Per-vertex data passed from vertex -> fragment.
-  vUV = this.varying(Vector2);
   vWorldPos = this.varying(Vector3);
   vWorldNormal = this.varying(Vector3);
   vWorldTangent = this.varying(Vector4);
@@ -40,7 +38,6 @@ export class NormalMappedShader extends BaseShader<Uniforms> {
     const worldTangent = this.uniforms.modelMat.transformDirection4(modelTangent).normalize3();
 
     // Emit varyings for interpolation across the triangle.
-    this.v2f(this.vUV, Vector2.fromArray(model.uvs, i));
     this.v2f(this.vWorldNormal, worldNormal);
     this.v2f(this.vWorldTangent, worldTangent);
     this.v2f(this.vWorldPos, worldPos);
@@ -53,12 +50,12 @@ export class NormalMappedShader extends BaseShader<Uniforms> {
     // Read interpolated values at this pixel.
     const worldPos = this.interpolateVec3(this.vWorldPos);
 
-    // Sample material inputs.
-    const { baseColor, normalTexel } = this.sampleMaterial(this.uniforms.material, this.vUV);
+    // Blinn-Phong only needs the colour and normal maps.
+    const { material, model, worldLightDir } = this.uniforms;
+    const { baseColor, normalTexel } = this.sampleMaterial(material, model.uvs, false);
     const normal = this.tangentToWorld(normalTexel, this.vWorldNormal, this.vWorldTangent);
 
     // Shadow mapping if enabled
-    const worldLightDir = this.uniforms.worldLightDir;
     const nDotL = Math.max(normal.dot(worldLightDir), 0);
     let shadow = 1;
     if (this.uniforms.receiveShadows) {
@@ -68,9 +65,7 @@ export class NormalMappedShader extends BaseShader<Uniforms> {
 
     // Blinn-Phong shading
     const viewDir = this.uniforms.worldCamPos.subtract(worldPos).normalize();
-    const halfwayDir = viewDir.add(worldLightDir).normalize();
-    let spec = intPow(Math.max(normal.dot(halfwayDir), 0), shininess);
-    spec *= specularStrength;
+    const spec = blinnPhongHighlight(normal, viewDir, worldLightDir);
     const finalColor = baseColor
       .scaleInPlace(nDotL * shadow + ambient)
       .addScalarInPlace(spec * shadow);
