@@ -41,20 +41,33 @@ Then open the local Vite URL, usually `http://localhost:5173`.
 
 ## Multithreaded Rendering
 
-Each frame is split across Web Workers. It's a layer on top of the renderer: everything it adds lives in `src/workers/`, and the workers draw with the same `triangle()`, `line()` and shaders as the single-threaded path. If you're here to learn how the rasteriser works, start with `draw()` in `src/main.ts` and `src/drawing/`, and come back to this later.
+Each frame is split across Web Workers. Where the browser doesn't let them share memory, the main thread draws the whole frame instead.
 
-It works a bit like the tile-based GPUs in most phones:
+Both modes use the same `triangle()`, `line()` and shaders. If you're learning how the rasteriser works, start with `draw()` in [src/main.ts](src/main.ts) and the drawing routines in [src/drawing/](src/drawing/). All the code for dividing the work between threads lives in [src/workers/](src/workers/).
 
-1. The frame is cut into thin full-width bands.
-2. The main thread works out which bands each triangle touches (binning) and renders the shadow map once.
-3. Each worker takes the next free band from a shared counter, so a worker on a slower core just ends up drawing fewer bands.
-4. A band is drawn into its own small framebuffer. Its vertices are moved up so that the band starts at row 0, which lets the unmodified `triangle()` and `line()` draw into it as if it were a full frame. `x` stays the same because bands are full width.
-5. Each band is copied into one shared frame, which is then put on the canvas.
+### How the workers share a frame
 
-The files:
+1. The main thread divides the frame into thin, full-width bands. It projects the mesh onto the screen and lists the triangles that touch each band. This is called **binning**.
+2. If the shading mode uses shadows, the renderer also draws the mesh from the light's point of view. On detailed meshes, workers can do this while the main thread bins triangles for the camera.
+3. Once binning and the optional shadow pass are complete, each worker takes the next free band using a shared counter. Faster workers naturally pick up more bands.
+4. Each worker draws into a small framebuffer. It subtracts the band's starting row from each vertex's `y` coordinate, so the band starts at row 0. Because bands span the full width, `x` stays the same.
+5. Workers copy their finished bands into one shared frame. The main thread puts that frame on the canvas.
 
-- `src/workers/TiledWorkerRenderer.ts`: main thread. Splits the frame into bands, bins triangles, renders the shadow pass and starts the workers.
-- `src/workers/renderWorker.ts`: draws bands until none are left.
-- `src/workers/renderProtocol.ts`: the messages between them. The scene is copied into shared memory, so every worker reads the same copy, and the next model reuses that memory.
+### How the shadow pass works
+
+A shadow map stores the depth of the closest surface the light sees at each pixel. For meshes with up to 20,000 triangles, the main thread draws the whole map. Splitting a small mesh and combining the results would cost more than it saves.
+
+For larger meshes, two existing workers share the shadow pass. Above 40,000 triangles, a third joins in if available. If there's only one worker, the main thread draws the whole map regardless of mesh size.
+
+Each worker draws its own range of triangles into a separate depth map. This lets workers draw overlapping triangles without overwriting each other's results. The main thread then keeps the closest depth at each pixel to produce one shadow map for all the bands.
+
+### Where to find the code
+
+- [TiledWorkerRenderer.ts](src/workers/TiledWorkerRenderer.ts) runs on the main thread, bins triangles and coordinates both passes.
+- [ShadowMap.ts](src/workers/ShadowMap.ts) draws all or part of a mesh from the light's point of view and combines depth maps.
+- [renderWorker.ts](src/workers/renderWorker.ts) handles shadow work and draws bands until none are left.
+- [renderProtocol.ts](src/workers/renderProtocol.ts) defines the messages and manages shared memory so workers can read the same scene data.
+
+### Running with shared memory
 
 Sharing memory between workers needs `SharedArrayBuffer`, which browsers only allow on cross-origin isolated pages (served with `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` headers). `npm run dev` and `npm run preview` send these headers (see `vite.config.js`). GitHub Pages can't set headers, so the deployed site uses [coi-serviceworker](https://github.com/gzuidhof/coi-serviceworker) (`public/coi-serviceworker.js`), a small service worker that adds them. On a first visit it installs itself and reloads the page once. Where cross-origin isolation isn't available, frames are rendered single-threaded instead.

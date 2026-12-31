@@ -10,6 +10,9 @@ export interface TextureDescriptor {
   colorSpace: TextureColorSpace;
 }
 
+// An image's red, green, blue and alpha bytes
+type Pixels = Pick<ImageData, "data" | "width" | "height">;
+
 const srgbToLinear = (value: number) => {
   if (value <= 0.04045) {
     return value / 12.92;
@@ -137,10 +140,8 @@ export class Texture {
   }
 
   // Keep prefetched images as bytes until the model is selected.
-  static async loadPixels(url: string) {
-    const image = new Image();
-    image.src = url;
-    await image.decode();
+  static async loadPixels(file: Blob): Promise<Pixels> {
+    const image = await createImageBitmap(file);
     const scale = Math.min(1, TEXTURE_SIZE_LIMIT / Math.max(image.width, image.height));
     const width = Math.max(1, Math.round(image.width * scale));
     const height = Math.max(1, Math.round(image.height * scale));
@@ -149,10 +150,11 @@ export class Texture {
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(image, 0, 0, width, height);
-    return ctx.getImageData(0, 0, width, height);
+    const { data } = ctx.getImageData(0, 0, width, height);
+    return { data, width, height };
   }
 
-  static fromPixels({ data: pixels, width, height }: ImageData, descriptor: TextureDescriptor) {
+  static fromPixels({ data: pixels, width, height }: Pixels, descriptor: TextureDescriptor) {
     // Channels are bytes, so decode each of the 256 values once
     const decoded = new Float32Array(256);
     for (let byte = 0; byte < 256; byte++) {

@@ -79,7 +79,8 @@ export class IblShader extends BaseShader<Uniforms> {
     // 2) The light reaching it: from the sun, unless that's behind the surface or something is in
     // the way, and from the environment all around. The rougher a surface is, the blurrier its
     // reflection, so the environment was blurred in advance for each roughness.
-    let sunlight = nDotL * lightIntensity;
+    // A normal map can tilt the surface away from the viewer, who then sees none of the sunlight.
+    let sunlight = nDotV > 0 ? nDotL * lightIntensity : 0;
     if (sunlight > 0 && this.uniforms.receiveShadows) {
       const { shadowMap, worldLightSpaceMat } = this.uniforms;
       sunlight *= this.sampleShadow(shadowMap, worldLightSpaceMat, worldPos, nDotL);
@@ -94,19 +95,20 @@ export class IblShader extends BaseShader<Uniforms> {
       roundPositive(roughness * ibl.specularPrefilterRoughnessMaxIndex),
     );
 
-    // 3) How much of that light it sends towards the viewer
-    const direct = new Vector3(0, 0, 0);
-    if (sunlight > 0 && nDotV > 0) {
-      // Normalise the halfway vector by scaling its two dot products.
-      const halfway = viewDir.add(worldLightDir);
-      const invLength = 1 / halfway.length();
-      const nDotH = saturate(normal.dot(halfway) * invLength);
-      const schlick = schlickWeight(saturate(viewDir.dot(halfway) * invLength));
-      const specular = distributionGgx(nDotH, roughness) * visibilitySmith(nDotV, nDotL, roughness);
-      direct.x = shadeChannel(f0.x, schlick, diffuse.x, specular) * sunlight;
-      direct.y = shadeChannel(f0.y, schlick, diffuse.y, specular) * sunlight;
-      direct.z = shadeChannel(f0.z, schlick, diffuse.z, specular) * sunlight;
-    }
+    // 3) How much of that light it sends towards the viewer. This comes to 0 without sunlight, but
+    // don't skip it: if the first pixels drawn are mostly unlit, V8 never inlines these calls, and
+    // every frame after that can take 1.5x as long.
+    const halfway = viewDir.add(worldLightDir);
+    // Normalise the halfway vector by scaling its two dot products.
+    const invLength = 1 / halfway.length();
+    const nDotH = saturate(normal.dot(halfway) * invLength);
+    const schlick = schlickWeight(saturate(viewDir.dot(halfway) * invLength));
+    const specular = distributionGgx(nDotH, roughness) * visibilitySmith(nDotV, nDotL, roughness);
+    const direct = new Vector3(
+      shadeChannel(f0.x, schlick, diffuse.x, specular) * sunlight,
+      shadeChannel(f0.y, schlick, diffuse.y, specular) * sunlight,
+      shadeChannel(f0.z, schlick, diffuse.z, specular) * sunlight,
+    );
 
     // How much of the reflection reaches the viewer was worked out in advance too, for each
     // roughness and viewing angle (the split sum approximation). The nearest entry in that table

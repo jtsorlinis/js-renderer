@@ -5,6 +5,7 @@ import { Matrix4, Vector3 } from "../maths";
 import type { RenderMode } from "../renderSettings";
 import { createShaders } from "../shaders";
 import { BaseShader } from "../shaders/BaseShader";
+import { ShadowMap } from "./ShadowMap";
 import {
   deserializeScene,
   type Band,
@@ -29,6 +30,7 @@ let frameWidth = 1;
 let frameHeight = 1;
 let rowBytes = 4;
 let shadowMap = new DepthTexture(1, 1);
+let shadowLayer: ShadowMap | undefined;
 // Bands come in one or two heights, so this holds one or two targets that every band reuses
 let targets = new Map<number, BandTarget>();
 // Shared with the main thread and the other workers
@@ -125,8 +127,7 @@ const render = (message: RenderMessage) => {
   const perspectiveCorrect = settings.perspectiveCorrect ?? true;
   const snapVertices = settings.snapVertices ?? false;
 
-  // 1) Same uniforms as main.ts draw(), using the transforms the main thread built. The main
-  // thread has already rendered this frame's shadow map into the shared one.
+  // 1) Same uniforms as main.ts draw(), using the transforms the main thread built.
   const { model, material, iblData, lightDir } = scene;
   const mvp = toMatrix(message.matrices.mvp);
 
@@ -194,15 +195,22 @@ const render = (message: RenderMessage) => {
 
     pixels.set(target.frameBuffer.data, band.y * rowBytes);
   }
-
-  // 3) Tell the main thread this worker is done
-  workerScope.postMessage(null);
 };
 
 workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
   if (event.data.type === "configure") {
     configure(event.data);
+    return;
+  }
+  if (event.data.type === "shadow") {
+    const { depth, clipMat, start, end } = event.data;
+    if (shadowLayer?.width !== shadowMap.width) {
+      shadowLayer = new ShadowMap(shadowMap.width, shaders.depth);
+    }
+    shadowLayer.data = depth;
+    shadowLayer.draw(scene.model, toMatrix(clipMat), start, end);
   } else {
     render(event.data);
   }
+  workerScope.postMessage(null);
 };

@@ -1,5 +1,5 @@
 import type { Material } from "../materials/Material";
-import { buildGlbModel, prepareGlb, readGlb, type GlbAsset, type ParsedGlb } from "./glbLoader";
+import { buildGlbModel, type GlbAsset } from "./glbLoader";
 import { type Mesh } from "./mesh";
 
 export type ModelOption = {
@@ -9,7 +9,6 @@ export type ModelOption = {
 
 type ModelAsset = {
   glbUrl: string;
-  download?: Promise<ParsedGlb>;
   prepared?: Promise<GlbAsset>;
   model?: ModelOption;
 };
@@ -17,17 +16,23 @@ type ModelAsset = {
 const assets: Record<string, ModelAsset> = {};
 const getAsset = (glbUrl: string): ModelAsset => (assets[glbUrl] ??= { glbUrl });
 
-// A click can use the background download without waiting for other models to finish.
+const worker = new Worker(new URL("./modelWorker.ts", import.meta.url), { type: "module" });
+
+// Downloads and prepares a model in the worker, so the animation doesn't have to wait for it
+const prepareInWorker = (url: string) =>
+  new Promise<GlbAsset>((resolve, reject) => {
+    // Each request gets its own channel, so that its answer can't be mistaken for another's
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = ({ data }) => ("asset" in data ? resolve(data.asset) : reject(data.error));
+    worker.postMessage({ url, scale: 1 }, [port2]);
+  });
+
 const prepareModel = (asset: ModelAsset) => {
-  if (asset.prepared) return asset.prepared;
-  const download = asset.download ?? readGlb(asset.glbUrl);
-  asset.download = undefined;
-  asset.prepared = download
-    .then((glb) => prepareGlb(glb))
-    .catch((error) => {
-      asset.prepared = undefined;
-      throw error;
-    });
+  asset.prepared ??= prepareInWorker(asset.glbUrl).catch((error) => {
+    // Let the next click try again
+    asset.prepared = undefined;
+    throw error;
+  });
   return asset.prepared;
 };
 
@@ -42,25 +47,12 @@ export const ensureModelUrlOption = async (glbUrl: string) => {
   return asset.model;
 };
 
-export const prefetchModels = async (urls: string[]) => {
-  // Several presets share a head. Download each remaining file once, in parallel.
-  const remaining = [...new Set(urls)].map(getAsset).filter((asset) => !asset.model);
-  for (const asset of remaining) {
-    asset.download = readGlb(asset.glbUrl);
-    asset.download.catch((error) => {
-      asset.download = undefined;
-      console.error(`Failed to download model "${asset.glbUrl}"`, error);
-    });
-  }
-
-  // Give the animation a frame between models and skip any the user already selected.
-  for (const asset of remaining) {
-    await new Promise(requestAnimationFrame);
-    if (!asset.download) continue;
-    try {
-      await prepareModel(asset);
-    } catch (error) {
+export const prefetchModels = (urls: string[]) => {
+  // Several presets share a head, so skip the repeats
+  for (const asset of [...new Set(urls)].map(getAsset)) {
+    if (asset.model) continue;
+    prepareModel(asset).catch((error) => {
       console.error(`Failed to prefetch model "${asset.glbUrl}"`, error);
-    }
+    });
   }
 };

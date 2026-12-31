@@ -52,7 +52,7 @@ export interface ConfigureMessage {
   // The frame every worker writes its bands into. It still holds the previous frame when a render
   // message arrives, which the vector fade draws on top of.
   pixels: Uint8ClampedArray;
-  // Rendered by the main thread before each frame's render messages are sent
+  // The finished shadow map, ready before the workers draw their bands
   shadowMap: Float32Array;
   shadowMapSize: number;
 }
@@ -77,7 +77,16 @@ export interface RenderMessage {
   bandStarts: Uint32Array;
 }
 
-export type WorkerRequest = ConfigureMessage | RenderMessage;
+export interface ShadowMessage {
+  type: "shadow";
+  clipMat: Float32Array;
+  depth: Float32Array;
+  // Draw triangles in [start, end) from the configured mesh.
+  start: number;
+  end: number;
+}
+
+export type WorkerRequest = ConfigureMessage | ShadowMessage | RenderMessage;
 
 export const toTuple = (v: Vector3): Vec3Tuple => [v.x, v.y, v.z];
 
