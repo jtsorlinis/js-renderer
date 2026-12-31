@@ -537,20 +537,13 @@ const loadImage = async ({ json, binaryChunk, url }: ParsedGlb, imageIndex?: num
       json.bufferViews?.[image.bufferView],
       `Missing buffer view ${image.bufferView}`,
     );
-    const byteOffset = bufferView.byteOffset ?? 0;
-    const mimeType = image.mimeType ?? "image/png";
-    const bytes = new Uint8Array(binaryChunk, byteOffset, bufferView.byteLength);
-    const objectUrl = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
-    try {
-      return await Texture.loadPixels(objectUrl);
-    } finally {
-      URL.revokeObjectURL(objectUrl);
-    }
+    const bytes = new Uint8Array(binaryChunk, bufferView.byteOffset ?? 0, bufferView.byteLength);
+    return Texture.loadPixels(new Blob([bytes], { type: image.mimeType ?? "image/png" }));
   }
 
   if (image.uri) {
-    const baseUrl = new URL(url, window.location.href);
-    return Texture.loadPixels(new URL(image.uri, baseUrl).toString());
+    const response = await fetch(new URL(image.uri, new URL(url, location.href)));
+    return Texture.loadPixels(await response.blob());
   }
 
   throw new Error(`Image ${imageIndex} does not contain data`);

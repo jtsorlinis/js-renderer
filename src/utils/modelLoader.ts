@@ -1,5 +1,5 @@
 import type { Material } from "../materials/Material";
-import { buildGlbModel, prepareGlb, readGlb, type GlbAsset, type ParsedGlb } from "./glbLoader";
+import { buildGlbModel, type GlbAsset } from "./glbLoader";
 import { type Mesh } from "./mesh";
 
 const assetPath = (fileName: string) => `${import.meta.env.BASE_URL}models/${fileName}`;
@@ -48,22 +48,27 @@ export type ModelOption = {
 type ModelAssetSource = {
   glbUrl: string;
   scale: number;
-  download?: Promise<ParsedGlb>;
   prepared?: Promise<GlbAsset>;
   model?: ModelOption;
 };
 
-// A click can use the background download without waiting for other models to finish.
+const worker = new Worker(new URL("./modelWorker.ts", import.meta.url), { type: "module" });
+
+// Downloads and prepares a model in the worker, so the animation doesn't have to wait for it
+const prepareInWorker = (url: string, scale = 1) =>
+  new Promise<GlbAsset>((resolve, reject) => {
+    // Each request gets its own channel, so that its answer can't be mistaken for another's
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = ({ data }) => ("asset" in data ? resolve(data.asset) : reject(data.error));
+    worker.postMessage({ url, scale }, [port2]);
+  });
+
 const prepareModel = (asset: ModelAssetSource) => {
-  if (asset.prepared) return asset.prepared;
-  const download = asset.download ?? readGlb(asset.glbUrl);
-  asset.download = undefined;
-  asset.prepared = download
-    .then((glb) => prepareGlb(glb, asset.scale))
-    .catch((error) => {
-      asset.prepared = undefined;
-      throw error;
-    });
+  asset.prepared ??= prepareInWorker(asset.glbUrl, asset.scale).catch((error) => {
+    // Let the next click try again
+    asset.prepared = undefined;
+    throw error;
+  });
   return asset.prepared;
 };
 
@@ -82,35 +87,17 @@ export const loadCustomGlb = async (file: File) => {
   const objectUrl = URL.createObjectURL(file);
 
   try {
-    const glb = await readGlb(objectUrl);
-    return buildGlbModel(await prepareGlb(glb));
+    return buildGlbModel(await prepareInWorker(objectUrl));
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
 };
 
-export const prefetchRemainingModels = async (initialModelKey: ModelKey) => {
-  const remaining = MODEL_KEYS.filter((key) => key !== initialModelKey);
-  // Start every download together. A failed prefetch can be retried on click.
-  for (const key of remaining) {
-    const asset = modelAssets[key];
-    asset.download = readGlb(asset.glbUrl);
-    asset.download.catch((error) => {
-      asset.download = undefined;
-      console.error(`Failed to download model "${key}"`, error);
-    });
-  }
-
-  // Prepare the visible choices one at a time, giving the animation a frame between models.
-  for (const key of remaining) {
-    if (key === "nyxy") continue;
-    await new Promise(requestAnimationFrame);
-    const asset = modelAssets[key];
-    if (!asset.download) continue;
-    try {
-      await prepareModel(asset);
-    } catch (error) {
+export const prefetchRemainingModels = (initialModelKey: ModelKey) => {
+  for (const key of MODEL_KEYS) {
+    if (key === initialModelKey) continue;
+    prepareModel(modelAssets[key]).catch((error) => {
       console.error(`Failed to prefetch model "${key}"`, error);
-    }
+    });
   }
 };
