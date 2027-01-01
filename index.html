@@ -4,6 +4,16 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="%BASE_URL%favicon.svg" />
     <!-- Adds the cross-origin isolation headers GitHub Pages can't send, so SharedArrayBuffer works -->
+    <script>
+      // On a first visit, wait for the service worker to start, then load the page again through it.
+      // replace() because after reload(), Chrome can bring the old page back on the next refresh.
+      window.coi = {
+        doReload: async () => {
+          await navigator.serviceWorker.ready;
+          location.replace(location.pathname + location.search);
+        },
+      };
+    </script>
     <script src="/coi-serviceworker.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Software Renderer</title>
@@ -241,7 +251,7 @@
           </label>
           <label class="toggle">
             Multithreaded
-            <input type="checkbox" role="switch" id="workersCb" />
+            <input type="checkbox" role="switch" id="workersCb" checked />
           </label>
         </div>
       </div>
